@@ -45,7 +45,6 @@ type SpeechRecognitionErrorEvent = {
 type CapturedPhoto = {
   id: string;
   dataUrl: string;
-  touched: boolean;
   selected: boolean;
 };
 
@@ -320,7 +319,7 @@ export default function GuardSpecialRemarksPage() {
     try {
       const dataUrl = captureCompressedPhoto(videoRef.current);
       const id = `photo-${photoIdRef.current++}`;
-      setPhotos((current) => [...current, { id, dataUrl, touched: false, selected: false }]);
+      setPhotos((current) => [...current, { id, dataUrl, selected: true }]);
       setCameraStatus("사진이 촬영되었습니다.");
       setError("");
     } catch (captureError) {
@@ -331,7 +330,7 @@ export default function GuardSpecialRemarksPage() {
   function handlePhotoToggle(photoId: string) {
     setPhotos((current) => current.map((photo) => (
       photo.id === photoId
-        ? { ...photo, touched: true, selected: !photo.selected }
+        ? { ...photo, selected: !photo.selected }
         : photo
     )));
   }
@@ -504,7 +503,7 @@ export default function GuardSpecialRemarksPage() {
           <CameraIcon aria-hidden="true" size={16} />
           촬영
         </Button>
-        <p className="guard-special-remarks-photo-instruction">관리자에게 보고할 사진을 터치하여 선택해 주세요</p>
+        <p className="guard-special-remarks-photo-instruction">촬영한 사진은 자동으로 선택됩니다. 보고에서 제외할 사진을 터치해 주세요.</p>
         {photos.length > 0 ? (
           <div className="guard-special-remarks-photo-list">
             {photos.map((photo, index) => (
@@ -519,11 +518,9 @@ export default function GuardSpecialRemarksPage() {
                 {/* Runtime camera captures are data URLs and cannot use next/image optimization. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img alt={`촬영된 첨부사진 ${index + 1}`} src={photo.dataUrl} />
-                {photo.touched ? (
-                  <span aria-checked={photo.selected} aria-label={`사진 ${index + 1} 체크`} className={`guard-special-remarks-photo-check ${photo.selected ? "is-selected" : ""}`} role="checkbox">
-                    {photo.selected ? <CheckIcon aria-hidden="true" size={15} /> : null}
-                  </span>
-                ) : null}
+                <span aria-hidden="true" className={`guard-special-remarks-photo-check ${photo.selected ? "is-selected" : ""}`}>
+                  {photo.selected ? <CheckIcon aria-hidden="true" size={15} /> : null}
+                </span>
               </button>
             ))}
           </div>

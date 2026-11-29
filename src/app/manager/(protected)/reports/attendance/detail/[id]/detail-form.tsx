@@ -73,6 +73,36 @@ export default function AttendanceDetailPage({ recordId, modal = false, onClose,
   const isLeaveToggleOn = isOnLeave || leaveRequested;
   const canRequestLeave = record?.intimeStatus === "0" && !clockInDateTime;
 
+  const clearClock = record && !isOnLeave && toDateTimeLocal(record.clockInDateTime)
+    ? (toDateTimeLocal(record.clockOutDateTime) ? "out" : "in") : null;
+  const clearLabel = clearClock === "out" ? "퇴근삭제" : "출근삭제";
+  const [clearConfirm, setClearConfirm] = useState(false);
+
+  async function clearAttendanceTime() {
+    if (!clearClock || deleting) return;
+    setDeleting(true);
+    try {
+      const response = await fetch(`/api/manager/reports/attendance/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearClock }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "출퇴근 기록을 삭제하지 못했습니다.");
+      const attendance: AttendanceRecord = payload.attendance;
+      setRecord(attendance);
+      setClockInDateTime(toDateTimeLocal(attendance.clockInDateTime));
+      setClockOutDateTime(toDateTimeLocal(attendance.clockOutDateTime));
+      setError("");
+      onSaved?.({ ...attendance });
+    } catch (cause) {
+      setErrorAlert(cause instanceof Error ? cause.message : "출퇴근 기록을 삭제하지 못했습니다.");
+    } finally {
+      setDeleting(false);
+      setClearConfirm(false);
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isOnLeave) return;
@@ -312,12 +342,14 @@ export default function AttendanceDetailPage({ recordId, modal = false, onClose,
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         <div className="flex gap-3">
           <Button type="submit" disabled={isOnLeave || saving || deleting || completingResourceId !== null}>저장</Button>
+          {clearClock && <Button type="button" variant="outline" disabled={saving || deleting || completingResourceId !== null} onClick={() => setClearConfirm(true)}>{clearLabel}</Button>}
           <Button type="button" variant="destructive" disabled={saving || deleting || completingResourceId !== null} onClick={() => setDeleteConfirmOpen(true)}>삭제</Button>
           <Button className="ml-auto" type="button" variant="outline" disabled={saving || deleting || completingResourceId !== null} onClick={() => onClose ? onClose() : returnToList()}>{modal ? "닫기" : "목록"}</Button>
         </div>
       </form> : null}
     </section>
     <ConfirmModal isOpen={confirmOpen} onClose={() => { if (!saving) setConfirmOpen(false); }} onConfirm={save} title="변경사항을 저장할까요?" loading={saving} loadingLabel="저장 중입니다..." />
+    <ConfirmModal isOpen={clearConfirm} onClose={() => { if (!deleting) setClearConfirm(false); }} onConfirm={clearAttendanceTime} title={clearClock === "out" ? "퇴근 기록을 삭제할까요?" : "출근 기록을 삭제할까요?"} loading={deleting} loadingLabel="삭제 중입니다..." />
     <ConfirmModal isOpen={deleteConfirmOpen} onClose={() => { if (!deleting) setDeleteConfirmOpen(false); }} onConfirm={confirmInitialDelete} title="자료를 삭제하시겠습니까?" description="삭제한 자료는 복구할 수 없습니다." loading={deleting} loadingLabel="삭제 중입니다..." />
     <ConfirmModal isOpen={clockedInDeleteConfirmOpen} onClose={() => { if (!deleting) setClockedInDeleteConfirmOpen(false); }} onConfirm={confirmDelete} title="출근처리된 자료입니다. 그래도 삭제하시겠습니까?" description="삭제한 자료는 복구할 수 없습니다." loading={deleting} loadingLabel="삭제 중입니다..." />
     <AlertModal isOpen={Boolean(errorAlert)} onClose={() => setErrorAlert("")} title="오류" description={errorAlert} />

@@ -35,7 +35,6 @@ type SpeechRecognition = EventTarget & {
 type SpeechRecognitionResult = ArrayLike<{ transcript: string }>;
 
 type SpeechRecognitionEvent = {
-  resultIndex?: number;
   results: ArrayLike<SpeechRecognitionResult>;
 };
 
@@ -51,7 +50,6 @@ type CapturedPhoto = {
 };
 
 const MAX_PHOTO_BYTES = 500 * 1024;
-const SPEECH_SILENCE_DELAY_MS = 5000;
 const PHOTO_COMPRESSION_ATTEMPTS = [
   { maxSide: 1280, quality: 0.82 },
   { maxSide: 1024, quality: 0.78 },
@@ -121,9 +119,7 @@ export default function GuardSpecialRemarksPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const speechStopRequestedRef = useRef(false);
-  const speechSilenceTimerRef = useRef<number | null>(null);
   const speechRestartTimerRef = useRef<number | null>(null);
-  const pendingSpeechRef = useRef("");
   const photoIdRef = useRef(0);
   const [sites, setSites] = useState<Array<{ id: string; name: string }> | null>(null);
   const [inspectionSiteId, setInspectionSiteId] = useState("");
@@ -167,29 +163,17 @@ export default function GuardSpecialRemarksPage() {
     return () => controller.abort();
   }, []);
 
-  function clearSpeechSilenceTimer() {
-    if (speechSilenceTimerRef.current !== null) {
-      window.clearTimeout(speechSilenceTimerRef.current);
-      speechSilenceTimerRef.current = null;
+  function finishSpeech() {
+    const recognition = recognitionRef.current;
+    if (!recognition) return;
+    recognitionRef.current = null;
+    speechStopRequestedRef.current = true;
+    if (speechRestartTimerRef.current !== null) {
+      window.clearTimeout(speechRestartTimerRef.current);
+      speechRestartTimerRef.current = null;
     }
-  }
-
-  function flushPendingSpeech() {
-    clearSpeechSilenceTimer();
-    const transcript = pendingSpeechRef.current.trim();
-    pendingSpeechRef.current = "";
-
-    if (transcript) {
-      setContent((current) => (current ? `${current}\n${transcript}` : transcript));
-    }
-  }
-
-  function scheduleSpeechFlush() {
-    clearSpeechSilenceTimer();
-    speechSilenceTimerRef.current = window.setTimeout(() => {
-      speechSilenceTimerRef.current = null;
-      flushPendingSpeech();
-    }, SPEECH_SILENCE_DELAY_MS);
+    recognition.stop();
+    setListening(false);
   }
 
   useEffect(() => {
@@ -219,7 +203,6 @@ export default function GuardSpecialRemarksPage() {
     return () => {
       cancelled = true;
       speechStopRequestedRef.current = true;
-      clearSpeechSilenceTimer();
       if (speechRestartTimerRef.current !== null) {
         window.clearTimeout(speechRestartTimerRef.current);
         speechRestartTimerRef.current = null;
@@ -259,36 +242,31 @@ export default function GuardSpecialRemarksPage() {
         window.clearTimeout(speechRestartTimerRef.current);
         speechRestartTimerRef.current = null;
       }
-      flushPendingSpeech();
+
       recognitionRef.current?.stop();
       setListening(false);
       return;
     }
 
     speechStopRequestedRef.current = false;
-    flushPendingSpeech();
+
     const recognition = new Recognition();
     recognition.lang = "ko-KR";
-    recognition.interimResults = false;
+    recognition.interimResults = true;
     recognition.continuous = continuousSpeechEnabled;
+    let baseContent = content;
+    let displayedContent = content;
     recognition.onresult = (event) => {
-      const resultIndex = typeof event.resultIndex === "number"
-        ? event.resultIndex
-        : Math.max(event.results.length - 1, 0);
-      const transcript = Array.from(event.results)
-        .slice(resultIndex)
-        .map((result) => result[0]?.transcript ?? "")
-        .join(" ")
-        .trim();
-      if (transcript) {
-        pendingSpeechRef.current = [pendingSpeechRef.current, transcript]
-          .filter(Boolean)
-          .join(" ")
-          .trim();
-        scheduleSpeechFlush();
-      }
+      if (recognitionRef.current !== recognition) return;
+      // Each event contains the current session's complete, revisable transcript.
+      const transcript = Array.from(event.results, (result) => result[0]?.transcript.trim())
+        .filter(Boolean)
+        .join(" ");
+      displayedContent = [baseContent, transcript].filter(Boolean).join("\n");
+      setContent(displayedContent);
     };
     recognition.onerror = (event) => {
+      if (recognitionRef.current !== recognition) return;
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         speechStopRequestedRef.current = true;
         setListening(false);
@@ -296,7 +274,9 @@ export default function GuardSpecialRemarksPage() {
       setError("음성을 인식하지 못했습니다. 다시 시도해주세요.");
     };
     recognition.onend = () => {
-      if (continuousSpeechEnabled && !speechStopRequestedRef.current && recognitionRef.current === recognition) {
+      if (recognitionRef.current !== recognition) return;
+      baseContent = displayedContent;
+      if (continuousSpeechEnabled && !speechStopRequestedRef.current) {
         if (speechRestartTimerRef.current !== null) {
           return;
         }
@@ -322,6 +302,7 @@ export default function GuardSpecialRemarksPage() {
         return;
       }
 
+      recognitionRef.current = null;
       setListening(false);
     };
     recognitionRef.current = recognition;
@@ -373,6 +354,7 @@ export default function GuardSpecialRemarksPage() {
       return;
     }
 
+    finishSpeech();
     reportingRef.current = true;
     setSavingProvider(provider);
     setError("");
@@ -494,12 +476,16 @@ export default function GuardSpecialRemarksPage() {
             className="guard-special-remarks-textarea"
             id="special-remark-content"
             value={content}
-            onChange={(event) => setContent(event.target.value)}
+            onChange={(event) => {
+              finishSpeech();
+              setContent(event.target.value);
+            }}
             placeholder={'"1층 로비 유리창 깨짐" 처럼 현장 위치와 특이사항을\n말로 편하게 입력하면, 텍스트로 자동 변환되어\n보고서에 반영됩니다.'}
           />
           <Button
             aria-pressed={listening}
             className={`guard-special-remarks-speech-button${listening ? " is-listening" : ""}`}
+            disabled={saving}
             onClick={handleSpeech}
             type="button"
           >

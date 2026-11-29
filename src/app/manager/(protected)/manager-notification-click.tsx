@@ -22,7 +22,15 @@ export default function ManagerNotificationClick() {
       if (typeof event.data.url === "string") {
         try {
           const target = new URL(event.data.url, window.location.origin);
-          if (target.origin === window.location.origin) url = target.pathname + target.search + target.hash;
+          if (target.origin === window.location.origin) {
+            url = target.pathname + target.search + target.hash;
+            const detail = target.pathname === "/manager/auth" ? target.searchParams.get("next") : target.pathname;
+            if (detail && /^\/manager\/(?:leave|inspection\/special-remarks)\/[a-zA-Z0-9_-]+$/.test(detail)) {
+              router.push(detail);
+              event.ports?.[0]?.postMessage({ received: true });
+              return;
+            }
+          }
         } catch {
           // A malformed destination must not prevent displaying the message.
         }
@@ -32,7 +40,7 @@ export default function ManagerNotificationClick() {
     };
     serviceWorker.addEventListener("message", receiveNotification);
     return () => serviceWorker.removeEventListener("message", receiveNotification);
-  }, []);
+  }, [router]);
 
   const notification = notifications[0];
   return (

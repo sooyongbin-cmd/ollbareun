@@ -3,6 +3,7 @@
 import type { DetailData } from "@/lib/detail-changes";
 import type { RegistrationFormProps } from "@/components/modals/registration-modal";
 
+import InspectionNfcWriter from "../inspection-nfc-writer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -190,6 +191,7 @@ export default function InspectionSiteNewPage({ modal = false, onClose, onSaved 
         onClose={handleAlertClose}
         title="알림"
         description={alertMessage}
+        leadingAction={modal && typeof createdRecord?.id === "string" ? <InspectionNfcWriter siteId={createdRecord.id} /> : undefined}
       />
     </section>
   );

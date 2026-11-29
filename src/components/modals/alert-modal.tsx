@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,6 +16,7 @@ interface AlertModalProps {
   onClose: () => void;
   title: string;
   description?: string;
+  leadingAction?: ReactNode;
   buttonLabel?: string;
   secondaryButtonLabel?: string;
   onSecondaryButtonClick?: () => void;
@@ -25,6 +27,7 @@ export default function AlertModal({
   onClose,
   title,
   description,
+  leadingAction,
   buttonLabel = "확인",
   secondaryButtonLabel,
   onSecondaryButtonClick,
@@ -37,6 +40,7 @@ export default function AlertModal({
           {description ? <DialogDescription className="whitespace-pre-line leading-relaxed">{description}</DialogDescription> : null}
         </DialogHeader>
         <DialogFooter className="flex-row justify-end">
+          {leadingAction}
           <Button className="w-auto" type="button" onClick={onClose}>
             {buttonLabel}
           </Button>

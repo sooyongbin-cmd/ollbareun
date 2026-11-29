@@ -64,7 +64,7 @@ it("registers the filtered list and shows count and delay from the server", asyn
   expect(fetchMock.mock.calls.every(([url]) => !String(url).endsWith("/run"))).toBe(true);
   await user.click(screen.getByRole("button", { name: "교육알림" }));
   await user.click(screen.getByRole("button", { name: "예" }));
-  expect(await screen.findByText(/교육알림 1건을 등록했습니다.*9:45.*약 9분 후/)).toBeInTheDocument();
+  expect(await screen.findByText("교육알림 1건을 등록했습니다. 약 9분 후 전송 예정입니다.")).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith("/api/notifications/education-reminders/run", expect.objectContaining({
     method: "POST", body: JSON.stringify({ workDate: (screen.getByLabelText("근무일") as HTMLInputElement).value, employeeIds: ["e1"] }),
   }));

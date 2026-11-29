@@ -431,7 +431,7 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
           ) : runResult ? (
             <p className="text-sm">{runResult.registeredCount === 0 ? "등록된 교육알림이 없습니다." : <>
               교육알림 {runResult.registeredCount}건을 등록했습니다. {runResult.scheduledAt
-                ? `${new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(runResult.scheduledAt))} 전송 예정입니다. (약 ${runResult.minutesUntil}분 후)`
+                ? `약 ${runResult.minutesUntil}분 후 전송 예정입니다.`
                 : runResult.scheduleStatus === "none" ? "활성화된 교육알림 크론이 없습니다." : "전송 예정 시각을 확인할 수 없습니다."}
             </>}</p>
           ) : null}

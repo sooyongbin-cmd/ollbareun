@@ -50,7 +50,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       const update = getSupabaseAdmin().from("work_record")
         .update(removingOut ? { work_outtime: null, outtime_status: "0" } : { work_intime: null, intime_status: "0" })
         .eq("id", id).neq("intime_status", "3").not("work_intime", "is", null);
-      const guarded = removingOut ? update.not("work_outtime", "is", null) : update.is("work_outtime", null);
+      const guarded = update.filter("work_outtime", removingOut ? "not.is" : "is", "null");
       const { data, error } = await guarded.select("id").maybeSingle();
       if (error) throw error;
       if (!data) return Response.json({ error: "근태 상태가 변경되었습니다. 다시 조회하세요." }, { status: 409 });

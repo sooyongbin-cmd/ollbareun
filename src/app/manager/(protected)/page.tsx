@@ -19,6 +19,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { getAppPushRegistration } from "@/lib/app-push-registration";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -205,7 +207,90 @@ function DashboardSummaryCard({ card }: { card: SummaryCard }) {
   return content;
 }
 
+type PendingManagerNotice = { href: string; messages: Notification[] };
+
+function ManagerHomeNotifications() {
+  const [notices, setNotices] = useState<PendingManagerNotice[]>([]);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!navigator.serviceWorker?.getRegistration) return;
+    let revision = 0;
+    const refresh = async () => {
+      if (document.visibilityState === "hidden") return;
+      const current = ++revision;
+      try {
+        const manager = await getAppPushRegistration("manager");
+        const legacy = await navigator.serviceWorker.getRegistration("/");
+        const registrations = [manager, legacy?.scope === window.location.origin + "/" ? legacy : undefined];
+        const batches = await Promise.all(registrations.map(reg => reg?.getNotifications?.() ?? []));
+        if (current !== revision) return;
+        const grouped = new Map<string, Notification[]>();
+        for (const message of batches.flat()) {
+          if (typeof message.data?.url !== "string") continue;
+          let target: URL;
+          try { target = new URL(message.data.url, window.location.origin); } catch { continue; }
+          if (!target || target.origin !== window.location.origin) continue;
+          const href = target.pathname === "/manager/auth" ? target.searchParams.get("next") : target.pathname;
+          if (!href || !/^\/manager\/(?:leave|inspection\/special-remarks)\/[a-zA-Z0-9_-]+$/.test(href)) continue;
+          const group = grouped.get(href);
+          if (group) group.push(message);
+          else grouped.set(href, [message]);
+        }
+        setNotices(Array.from(grouped, ([href, messages]) => ({ href, messages })));
+        setOpen(grouped.size > 0);
+      } catch {
+        // The dashboard remains available when the browser cannot read push notifications.
+      }
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "PUSH_NOTIFICATION_RECEIVED") void refresh();
+    };
+    void refresh();
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      revision++;
+      navigator.serviceWorker.removeEventListener("message", onMessage);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
+  if (!notices.length) return null;
+  return <>
+    <button type="button" className="mb-3 underline" onClick={() => setOpen(true)}>미확인 알림 {notices.length}건</button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>미확인 알림 {notices.length}건</DialogTitle>
+          <DialogDescription>항목을 선택하면 해당 신청이나 보고의 상세를 확인할 수 있습니다.</DialogDescription>
+        </DialogHeader>
+        <ul className="max-h-[60vh] space-y-2 overflow-y-auto">
+          {notices.map(({ href, messages }) => <li key={href}>
+            <Link className="block rounded-md border p-3 hover:bg-muted" href={href} onNavigate={() => {
+              messages.forEach(message => message.close());
+              setNotices(current => current.filter(item => item.href !== href));
+              setOpen(false);
+            }}>
+              <strong>{messages[0].title}</strong>
+              <span className="block whitespace-pre-line text-sm">{messages[0].body}</span>
+            </Link>
+          </li>)}
+        </ul>
+      </DialogContent>
+    </Dialog>
+  </>;
+}
+
 export default function ManagerPage() {
+  return <><ManagerHomeNotifications /><Dashboard /></>;
+}
+
+function Dashboard() {
   const [data, setData] = useState<DashboardPayload>(emptyDashboard);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

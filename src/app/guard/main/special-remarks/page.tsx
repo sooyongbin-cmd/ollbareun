@@ -5,7 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { CameraIcon, CheckIcon, MicIcon, SendIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import AlertModal from "@/components/modals/alert-modal";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { readStoredGuardSession } from "../../guard-session-storage";
 
 type GuardSession = {
@@ -131,6 +131,7 @@ export default function GuardSpecialRemarksPage() {
   const [savingProvider, setSavingProvider] = useState<"resend" | "formspree" | "naver" | "push" | null>(null);
   const [error, setError] = useState("");
   const [alertMessage, setAlertMessage] = useState("");
+  const [reportFailed, setReportFailed] = useState(false);
   const saving = savingProvider !== null;
 
   useEffect(() => {
@@ -355,6 +356,7 @@ export default function GuardSpecialRemarksPage() {
 
     finishSpeech();
     reportingRef.current = true;
+    setReportFailed(false);
     setSavingProvider(provider);
     setError("");
     const selectedPhotoDataUrls = photos.filter((photo) => photo.selected).map((photo) => photo.dataUrl);
@@ -437,7 +439,8 @@ export default function GuardSpecialRemarksPage() {
       setContent("");
       setPhotos([]);
     } catch (reportError) {
-      setError(reportError instanceof Error ? reportError.message : "특이사항 보고를 전송하지 못했습니다.");
+      setReportFailed(true);
+      setAlertMessage(reportError instanceof Error ? reportError.message : "특이사항 보고를 전송하지 못했습니다.");
     } finally {
       reportingRef.current = false;
       setSavingProvider(null);
@@ -538,15 +541,27 @@ export default function GuardSpecialRemarksPage() {
         {savingProvider === "push" ? "전송 중..." : "보고하기"}
       </Button>
 
-      <AlertModal
-        isOpen={Boolean(alertMessage)}
-        onClose={() => {
-          setAlertMessage("");
-          router.push("/guard/main");
-        }}
-        title="알림"
-        description={alertMessage}
-      />
+      <Dialog open={saving || Boolean(alertMessage)} onOpenChange={(open) => {
+        if (open || saving) return;
+        setAlertMessage("");
+        if (!reportFailed) router.push("/guard/main");
+      }}>
+        <DialogContent className="max-w-md" showCloseButton={!saving}>
+          <DialogHeader>
+            <DialogTitle>알림</DialogTitle>
+            <DialogDescription aria-live="polite" className="whitespace-pre-line leading-relaxed">
+              {saving ? "특이사항 보고를 처리하고 있습니다." : alertMessage}
+            </DialogDescription>
+          </DialogHeader>
+          {!saving && (
+            <DialogFooter className="flex-row justify-end">
+              <DialogClose asChild>
+                <Button className="w-auto" type="button">확인</Button>
+              </DialogClose>
+            </DialogFooter>
+          )}
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

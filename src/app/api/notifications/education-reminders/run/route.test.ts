@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-10-06T15:30:00Z"));
   vi.mocked(getManagerUser).mockResolvedValue({ id: "manager" } as never);
   vi.mocked(getSupabaseAdmin).mockReturnValue({ rpc } as never);
-  rpc.mockReturnValue({ single: async () => ({ data: { registered_count: 1, delay_minutes: 45 }, error: null }) });
+  rpc.mockReturnValue({ single: async () => ({ data: { registered_count: 1, due_at: "2026-10-06T15:35:01Z", schedules: ["*/10 * * * *", "*/5 * * * *"], cron_timezone: "UTC" }, error: null }) });
 });
 afterEach(() => vi.useRealTimers());
 
@@ -36,15 +36,15 @@ it("rejects dates other than today in Korea without touching jobs", async () => 
 });
 it("registers only listed employees and returns actual registration count and configured delay", async () => {
   const response = await POST(request(undefined, [employeeId, employeeId]));
-  expect(await response.json()).toEqual({ registeredCount: 1, delayMinutes: 45 });
-  expect(rpc).toHaveBeenCalledWith("register_daily_education_reminders", {
+  expect(await response.json()).toEqual({ registeredCount: 1, scheduledAt: "2026-10-06T15:40:00.000Z", minutesUntil: 10 });
+  expect(rpc).toHaveBeenCalledWith("register_daily_education_reminders_with_schedule", {
     p_work_date: "2026-10-07", p_employee_ids: [employeeId],
   });
 });
 it("keeps an empty list empty", async () => {
   rpc.mockReturnValue({ single: async () => ({ data: { registered_count: 0, delay_minutes: 0 }, error: null }) });
-  expect(await (await POST(request(undefined, []))).json()).toEqual({ registeredCount: 0, delayMinutes: 0 });
-  expect(rpc).toHaveBeenCalledWith("register_daily_education_reminders", expect.objectContaining({ p_employee_ids: [] }));
+  expect(await (await POST(request(undefined, []))).json()).toEqual({ registeredCount: 0, scheduleStatus: "none" });
+  expect(rpc).toHaveBeenCalledWith("register_daily_education_reminders_with_schedule", expect.objectContaining({ p_employee_ids: [] }));
 });
 it("rejects invalid employee IDs", async () => {
   expect((await POST(request(undefined, ["invalid"]))).status).toBe(400);

@@ -78,7 +78,9 @@ type CompletionDialogState = {
 
 type EducationReminderExecutionResult = {
   registeredCount: number;
-  delayMinutes: number;
+  scheduledAt?: string;
+  minutesUntil?: number;
+  scheduleStatus?: "none" | "unknown";
 };
 
 function educationDisplayLabel(type: EducationType) {
@@ -427,7 +429,11 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
           {isRunningReminder ? <ManagerLoadingMessage /> : runError ? (
             <p role="alert" className="text-sm text-destructive">{runError}</p>
           ) : runResult ? (
-            <p className="text-sm">{runResult.registeredCount}건 알림등록되었습니다. {runResult.delayMinutes}분 후에 알림이 전송될 예정입니다.</p>
+            <p className="text-sm">{runResult.registeredCount === 0 ? "등록된 교육알림이 없습니다." : <>
+              교육알림 {runResult.registeredCount}건을 등록했습니다. {runResult.scheduledAt
+                ? `${new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(runResult.scheduledAt))} 전송 예정입니다. (약 ${runResult.minutesUntil}분 후)`
+                : runResult.scheduleStatus === "none" ? "활성화된 교육알림 크론이 없습니다." : "전송 예정 시각을 확인할 수 없습니다."}
+            </>}</p>
           ) : null}
           {!isRunningReminder ? (
             <DialogFooter>

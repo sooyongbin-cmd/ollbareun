@@ -48,7 +48,7 @@ it("rejects a past work date in a modal without registering reminders", async ()
 it("registers the filtered list and shows count and delay from the server", async () => {
   const user = userEvent.setup();
   const fetchMock = vi.fn(async (url: RequestInfo | URL) => String(url).endsWith("/run")
-    ? Response.json({ registeredCount: 1, delayMinutes: 7 })
+    ? Response.json({ registeredCount: 1, scheduledAt: "2026-10-07T12:45:00Z", minutesUntil: 9 })
     : Response.json({ resourceCounts: { daily: 1, monthly: 0, quarterly: 0, semiannual: 0, other: 0 }, rows: [
       { employeeId: "e1", employeeName: "홍길동", employeeRole: "경비원", workStyle: "격일근무", workDate: "2026-10-07", daily: 0, monthly: 0, quarterly: 0, semiannual: 0, other: 0 },
       { employeeId: "e2", employeeName: "김철수", employeeRole: "미화원", workStyle: "일반근무", workDate: "2026-10-07", daily: 0, monthly: 0, quarterly: 0, semiannual: 0, other: 0 },
@@ -64,7 +64,7 @@ it("registers the filtered list and shows count and delay from the server", asyn
   expect(fetchMock.mock.calls.every(([url]) => !String(url).endsWith("/run"))).toBe(true);
   await user.click(screen.getByRole("button", { name: "교육알림" }));
   await user.click(screen.getByRole("button", { name: "예" }));
-  expect(await screen.findByText("1건 알림등록되었습니다. 7분 후에 알림이 전송될 예정입니다.")).toBeInTheDocument();
+  expect(await screen.findByText(/교육알림 1건을 등록했습니다.*9:45.*약 9분 후/)).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith("/api/notifications/education-reminders/run", expect.objectContaining({
     method: "POST", body: JSON.stringify({ workDate: (screen.getByLabelText("근무일") as HTMLInputElement).value, employeeIds: ["e1"] }),
   }));

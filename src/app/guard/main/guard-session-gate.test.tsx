@@ -5,6 +5,7 @@ import GuardSessionGate from "./guard-session-gate";
 const replace = vi.fn();
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/guard/main",
   useRouter: () => ({ replace }),
 }));
 
@@ -39,7 +40,8 @@ describe("GuardSessionGate", () => {
       ),
     );
 
-    render(<GuardSessionGate />);
+    const view = render(<GuardSessionGate />);
+    expect(view.getByText("처리중...")).toBeInTheDocument();
 
     await waitFor(() => {
       const session = JSON.parse(
@@ -47,6 +49,7 @@ describe("GuardSessionGate", () => {
       );
       expect(session.employee.name).toBe("홍길동");
     });
+    await waitFor(() => expect(view.queryByText("처리중...")).toBeNull());
     expect(replace).not.toHaveBeenCalled();
   });
 

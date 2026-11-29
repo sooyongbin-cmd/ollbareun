@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import ProcessingModal from "@/components/modals/processing-modal";
 import {
   clearStoredGuardSession,
   readStoredGuardSession,
@@ -9,7 +10,13 @@ import {
 } from "../guard-session-storage";
 
 export default function GuardSessionGate() {
+  const isHome = usePathname() === "/guard/main";
+  return <SessionCheck key={isHome ? "home" : "detail"} showProgress={isHome} />;
+}
+
+function SessionCheck({ showProgress }: { showProgress: boolean }) {
   const router = useRouter();
+  const [pending, setPending] = useState(true);
 
   useEffect(() => {
     const storedSession = readStoredGuardSession<{
@@ -27,6 +34,8 @@ export default function GuardSessionGate() {
     async function validateStoredSession() {
       try {
         const response = await fetch("/api/guard/session");
+
+        if (!active) return;
 
         if (response.status === 401 || response.status === 403 || response.status === 404) {
           clearStoredGuardSession();
@@ -49,6 +58,8 @@ export default function GuardSessionGate() {
         }
       } catch {
         // Preserve the durable session during temporary network failures.
+      } finally {
+        if (active) setPending(false);
       }
     }
 
@@ -59,5 +70,5 @@ export default function GuardSessionGate() {
     };
   }, [router]);
 
-  return null;
+  return showProgress && pending ? <ProcessingModal isOpen message="처리중..." /> : null;
 }

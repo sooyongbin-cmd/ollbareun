@@ -497,7 +497,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
                         {completed ? "체크 완료" : "미완료"}
                       </span>
                       {completed && (
-                        <Button asChild size="sm" variant="outline">
+                        <Button asChild size="sm" variant="outline" style={{ minHeight: 0, height: "auto", paddingBlock: "calc((3em - 1lh - 2px) / 4)" }}>
                           <Link href={specialRemarksHref(site.id)}>특이사항</Link>
                         </Button>
                       )}

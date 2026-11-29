@@ -41,6 +41,21 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     if (!body || typeof body !== "object") {
       return Response.json({ error: "저장할 내용을 확인하세요." }, { status: 400 });
     }
+    if ("clearClock" in body) {
+      const clock = body.clearClock;
+      if (clock !== "in" && clock !== "out") {
+        return Response.json({ error: "삭제할 출퇴근 항목을 확인하세요." }, { status: 400 });
+      }
+      const removingOut = clock === "out";
+      const update = getSupabaseAdmin().from("work_record")
+        .update(removingOut ? { work_outtime: null, outtime_status: "0" } : { work_intime: null, intime_status: "0" })
+        .eq("id", id).neq("intime_status", "3").not("work_intime", "is", null);
+      const guarded = removingOut ? update.not("work_outtime", "is", null) : update.is("work_outtime", null);
+      const { data, error } = await guarded.select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) return Response.json({ error: "근태 상태가 변경되었습니다. 다시 조회하세요." }, { status: 409 });
+      return Response.json({ attendance: await loadAttendanceRecord(id, getSupabaseAdmin()) });
+    }
     const educationResourceIds = body.educationResourceIds ?? [];
     if (!Array.isArray(educationResourceIds)
       || educationResourceIds.some((resourceId: unknown) => typeof resourceId !== "string")) {

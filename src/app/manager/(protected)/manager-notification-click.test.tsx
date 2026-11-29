@@ -36,6 +36,18 @@ describe("manager notification clicks", () => {
     send("PUSH_NOTIFICATION_CLICKED", "after unmount");
     expect(acknowledge).toHaveBeenCalledTimes(2);
   });
+  it.each(["/manager/leave/leave-1", "/manager/inspection/special-remarks/report-2"])("opens %s immediately", (detail) => {
+    const worker = new EventTarget();
+    vi.stubGlobal("navigator", { serviceWorker: worker });
+    render(<ManagerNotificationClick />);
+    act(() => {
+      worker.dispatchEvent(new MessageEvent("message", {
+        data: { type: "PUSH_NOTIFICATION_CLICKED", url: `/manager/auth?next=${encodeURIComponent(detail)}` },
+      }));
+    });
+    expect(push).toHaveBeenCalledWith(detail);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
   it.each(["https://external.test/", "javascript:alert(1)", undefined])("shows the notification without navigating to unsafe or missing URL %s", (url) => {
     const worker = new EventTarget();
     vi.stubGlobal("navigator", { serviceWorker: worker });

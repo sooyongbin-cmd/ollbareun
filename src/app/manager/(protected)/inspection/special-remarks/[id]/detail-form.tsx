@@ -59,6 +59,7 @@ export default function SpecialRemarkDetailPage({ params, recordId, modal = fals
   const [reportId, setReportId] = useState("");
   const [report, setReport] = useState<SpecialRemarkReport | null>(null);
   const [loading, setLoading] = useState(true);
+  const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -133,7 +134,6 @@ export default function SpecialRemarkDetailPage({ params, recordId, modal = fals
 
   async function handleComplete() {
     if (!reportId || completing || deleting || report?.processing_status === "Y") return;
-    if (!window.confirm("처리완료로 변경할까요?")) return;
     setCompleting(true);
     setError("");
     try {
@@ -149,6 +149,7 @@ export default function SpecialRemarkDetailPage({ params, recordId, modal = fals
       setError(completionError instanceof Error ? completionError.message : "처리상태를 변경하지 못했습니다.");
     } finally {
       setCompleting(false);
+      setCompleteConfirmOpen(false);
     }
   }
 
@@ -247,7 +248,7 @@ export default function SpecialRemarkDetailPage({ params, recordId, modal = fals
             </div>
 
             <div className="flex justify-end gap-3">
-              <Button hidden={report.processing_status === "Y"} disabled={completing || deleting} onClick={handleComplete} type="button">
+              <Button hidden={report.processing_status === "Y"} disabled={completing || deleting} onClick={() => setCompleteConfirmOpen(true)} type="button">
                 {completing ? "처리 중..." : "처리완료"}
               </Button>
               <Button className="inline-flex min-h-10 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[0.1875rem] focus-visible:ring-ring/50" disabled={deleting || completing} onClick={() => setDeleteConfirmOpen(true)} type="button" variant="outline">
@@ -266,6 +267,16 @@ export default function SpecialRemarkDetailPage({ params, recordId, modal = fals
         ) : null}
       </section>
 
+      <ConfirmModal
+        isOpen={completeConfirmOpen}
+        onClose={() => setCompleteConfirmOpen(false)}
+        onConfirm={handleComplete}
+        title="처리완료로 변경할까요?"
+        confirmLabel="확인"
+        cancelLabel="취소"
+        loading={completing}
+        loadingLabel="처리 중..."
+      />
       <ConfirmModal
         isOpen={deleteConfirmOpen}
         onClose={() => setDeleteConfirmOpen(false)}

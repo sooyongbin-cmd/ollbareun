@@ -237,6 +237,17 @@ function ManagerHomeNotifications() {
           if (group) group.push(message);
           else grouped.set(href, [message]);
         }
+        const paths = Array.from(grouped.keys());
+        for (let start = 0; start < paths.length; start += 100) {
+          const result = await fetch("/api/manager/notifications/reads", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "lookup", paths: paths.slice(start, start + 100) }),
+          });
+          if (!result.ok) return;
+          const read = await result.json() as { paths: string[] };
+          if (current !== revision) return;
+          for (const path of read.paths) grouped.delete(path);
+        }
         setNotices(Array.from(grouped, ([href, messages]) => ({ href, messages })));
         setOpen(grouped.size > 0);
       } catch {
@@ -271,7 +282,7 @@ function ManagerHomeNotifications() {
         </DialogHeader>
         <ul className="max-h-[60vh] space-y-2 overflow-y-auto">
           {notices.map(({ href, messages }) => <li key={href}>
-            <Link className="block rounded-md border p-3 hover:bg-muted" href={href} onNavigate={() => {
+            <Link className="block rounded-md border p-3 hover:bg-muted" href={href + "?notification=1"} onNavigate={() => {
               messages.forEach(message => message.close());
               setNotices(current => current.filter(item => item.href !== href));
               setOpen(false);

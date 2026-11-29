@@ -26,7 +26,7 @@ export default function ManagerNotificationClick() {
             url = target.pathname + target.search + target.hash;
             const detail = target.pathname === "/manager/auth" ? target.searchParams.get("next") : target.pathname;
             if (detail && /^\/manager\/(?:leave|inspection\/special-remarks)\/[a-zA-Z0-9_-]+$/.test(detail)) {
-              router.push(detail);
+              router.push(detail + "?notification=1");
               event.ports?.[0]?.postMessage({ received: true });
               return;
             }

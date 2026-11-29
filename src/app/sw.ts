@@ -140,7 +140,13 @@ async function openNotification(event: NotificationEvent) {
       }
     }
   }
-  return self.clients.openWindow(targetUrl);
+  const destination = new URL(targetUrl);
+  const detail = destination.pathname === "/manager/auth" ? destination.searchParams.get("next") : destination.pathname;
+  if (detail && /^\/manager\/(?:leave|inspection\/special-remarks)\/[a-zA-Z0-9_-]+$/.test(detail)) {
+    if (destination.pathname === "/manager/auth") destination.searchParams.set("next", detail + "?notification=1");
+    else destination.searchParams.set("notification", "1");
+  }
+  return self.clients.openWindow(destination.href);
 }
 
 // Custom notificationclick listener for handling the system's window policy.

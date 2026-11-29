@@ -45,7 +45,7 @@ describe("manager notification clicks", () => {
         data: { type: "PUSH_NOTIFICATION_CLICKED", url: `/manager/auth?next=${encodeURIComponent(detail)}` },
       }));
     });
-    expect(push).toHaveBeenCalledWith(detail);
+    expect(push).toHaveBeenCalledWith(detail + "?notification=1");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
   it.each(["https://external.test/", "javascript:alert(1)", undefined])("shows the notification without navigating to unsafe or missing URL %s", (url) => {

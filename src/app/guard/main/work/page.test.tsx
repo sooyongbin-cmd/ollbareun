@@ -121,7 +121,7 @@ describe("guard work page", () => {
     expect(await within(dialog).findByText(
       duplicate ? "오늘 이미 점검을 완료한 점검지입니다." : "NFC 태그 점검이 저장되었습니다.",
     )).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: duplicate ? "닫기" : "완료", exact: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: duplicate ? /^닫기$/ : /^완료$/ }));
     expect(screen.getByRole("article", { name: "정문 체크 완료" })).toBeInTheDocument();
     expect(screen.getByText("1/1완료 (100%)")).toBeInTheDocument();
     expect(window.location.pathname).toBe(tagPath);

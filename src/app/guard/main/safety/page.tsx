@@ -43,7 +43,9 @@ type GuardSession = {
 type DurationRefreshStatus = "idle" | "loading" | "ready" | "unavailable";
 
 const youtubeApiScriptId = "youtube-iframe-api";
-const youtubePlayerReadyState = 0;
+const youtubePlayerEndedState = 0;
+const youtubePlayerPlayingState = 1;
+const youtubePlayerBufferingState = 3;
 const requiredPlaybackRate = 1;
 const watchProgressIntervalMs = 1000;
 const maximumAllowedForwardSeconds = 3;
@@ -106,7 +108,7 @@ function getYoutubeEmbedUrl(youtubeLink: string, origin?: string) {
       enablejsapi: "1",
       playsinline: "1",
       rel: "0",
-      controls: "1",
+      controls: "0",
       fs: "1",
       disablekb: "1",
       modestbranding: "1",
@@ -163,6 +165,8 @@ export default function GuardSafetyEducationPage() {
   const [selectedDurationStatus, setSelectedDurationStatus] = useState<DurationRefreshStatus>("idle");
   const [playerReady, setPlayerReady] = useState(() => typeof window !== "undefined" && Boolean(window.YT?.Player));
   const [loadedIframeResourceId, setLoadedIframeResourceId] = useState<string | null>(null);
+  const [readyVideoId, setReadyVideoId] = useState<string | null>(null);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const playerRef = useRef<YoutubePlayer | null>(null);
   const watchProgressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -361,7 +365,7 @@ export default function GuardSafetyEducationPage() {
         enablejsapi: 1,
         playsinline: 1,
         rel: 0,
-        controls: 1,
+        controls: 0,
         fs: 1,
         disablekb: 1,
         modestbranding: 1,
@@ -371,6 +375,7 @@ export default function GuardSafetyEducationPage() {
         onReady: (event) => {
           event.target.setPlaybackRate(requiredPlaybackRate);
           refreshDuration(event.target);
+          setReadyVideoId(selectedResource.id);
         },
         onPlaybackRateChange: (event) => {
           if (event.data !== requiredPlaybackRate) {
@@ -378,7 +383,8 @@ export default function GuardSafetyEducationPage() {
           }
         },
         onStateChange: (event) => {
-          if (event.data === youtubePlayerReadyState) {
+          setIsVideoPlaying(event.data === youtubePlayerPlayingState || event.data === youtubePlayerBufferingState);
+          if (event.data === youtubePlayerEndedState) {
             const resourceId = selectedResource.id;
             const player = playerRef.current;
             const duration = player?.getDuration() ?? 0;
@@ -485,6 +491,8 @@ export default function GuardSafetyEducationPage() {
                   key={resource.id}
                   onClick={() => {
                     setLoadedIframeResourceId(null);
+              setReadyVideoId(null);
+              setIsVideoPlaying(false);
                     setSelectedResource(resource);
                     setSelectedDurationStatus("loading");
                     setMessage("");
@@ -519,6 +527,8 @@ export default function GuardSafetyEducationPage() {
             if (!open) {
               setSelectedResource(null);
               setLoadedIframeResourceId(null);
+              setReadyVideoId(null);
+              setIsVideoPlaying(false);
               setSelectedDurationSeconds(null);
               setSelectedDurationStatus("idle");
               setCompletionError("");
@@ -550,6 +560,22 @@ export default function GuardSafetyEducationPage() {
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                     allowFullScreen
                   />
+                  <div className="flex shrink-0 justify-center px-4 pb-4 sm:px-0 sm:pb-0">
+                    <button
+                      type="button"
+                      className="min-h-11 rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-50"
+                      disabled={readyVideoId !== selectedResource.id}
+                      onClick={() => {
+                        if (isVideoPlaying) {
+                          playerRef.current?.pauseVideo();
+                        } else {
+                          playerRef.current?.playVideo();
+                        }
+                      }}
+                    >
+                      {isVideoPlaying ? "일시정지" : "재생"}
+                    </button>
+                  </div>
                 </>
               ) : (
                 <p className="p-8 text-center text-muted-foreground">재생할 수 없는 안전교육 링크입니다.</p>

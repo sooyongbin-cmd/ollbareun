@@ -121,7 +121,14 @@ export default function GuardLeavePage() {
                 <legend>휴가기간</legend>
                 <div className="flex min-w-0 items-center" style={{ letterSpacing: "-1px", gap: "2px" }}>
                   <Input aria-label="시작일" type="date" className="min-w-0 flex-1" style={{ width: "100px" }} value={values.startDate}
-                    onChange={(event) => setValues((current) => ({ ...current, startDate: event.target.value }))} required />
+                    onChange={(event) => {
+                      const startDate = event.target.value;
+                      setValues((current) => ({
+                        ...current,
+                        startDate,
+                        endDate: current.endDate < startDate ? startDate : current.endDate,
+                      }));
+                    }} required />
                   <span>~</span>
                   <Input aria-label="종료일" type="date" className="min-w-0 flex-1" style={{ width: "100px" }} value={values.endDate}
                     onChange={(event) => setValues((current) => ({ ...current, endDate: event.target.value }))} required />

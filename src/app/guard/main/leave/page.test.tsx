@@ -49,6 +49,20 @@ describe("guard leave application", () => {
     expect(push).toHaveBeenCalledWith("/guard/main");
   });
 
+  it("moves the end date forward only when the new start date passes it", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-09T03:00:00Z"));
+    render(<GuardLeavePage />);
+    const startDate = await screen.findByLabelText("시작일");
+    const endDate = screen.getByLabelText("종료일");
+    expect(endDate).toHaveValue("2026-01-10");
+
+    fireEvent.change(startDate, { target: { value: "2026-01-12" } });
+    expect(endDate).toHaveValue("2026-01-12");
+
+    fireEvent.change(startDate, { target: { value: "2026-01-11" } });
+    expect(endDate).toHaveValue("2026-01-12");
+  });
+
   it("cancels without saving and rejects a reversed period", async () => {
     const user = userEvent.setup();
     render(<GuardLeavePage />);

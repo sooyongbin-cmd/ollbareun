@@ -216,6 +216,10 @@ export async function getLeave(id: unknown, supabase: SupabaseClient = getSupaba
     .eq("id", leaveId)
     .single();
 
+  // A desktop notification can outlive the leave record it links to.
+  if (leaveError?.code === "PGRST116" && /\b0 rows\b/i.test(leaveError.details ?? "")) {
+    throw new Error("이 휴가 신청을 찾을 수 없습니다. 휴가관리 목록에서 현재 신청 내역을 확인해 주세요.");
+  }
   throwIfError(leaveError);
   if (!leave) {
     throw new Error("휴가 정보를 찾을 수 없습니다.");

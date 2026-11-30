@@ -1,12 +1,14 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import GuardNfcEntryPage from "../inspection-nfc/page";
 import GuardWorkPage from "./page";
 
 describe("guard work page", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    window.history.replaceState({}, "", "/guard/main/work");
     window.localStorage.clear();
     window.sessionStorage.clear();
     window.sessionStorage.setItem(
@@ -81,6 +83,50 @@ describe("guard work page", () => {
     const completedCard = await screen.findByRole("article", { name: "정문 체크 완료" });
     expect(within(completedCard).getByText("체크 완료")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "후문 미완료" })).toBeInTheDocument();
+  });
+
+  it.each([false, true])("processes an NFC app launch on the patrol screen (duplicate: %s)", async (duplicate) => {
+    const tagPath = "/guard/main/inspection-nfc";
+    const site = { id: "site-1", name: "정문", worksite_id: "work-1", worksite_name: "본사" };
+    window.history.replaceState({}, "", `${tagPath}?s=site-1`);
+    vi.spyOn(document, "referrer", "get").mockReturnValue("android-app://guard.ollbareun.vercel.app");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      switch (String(input)) {
+        case "/api/inspection/sites":
+          return Response.json({ sites: [site] });
+        case "/api/inspection/sites/site-1":
+          return Response.json({ site });
+        case "/api/inspection/logs?worksiteId=work-1":
+          return Response.json({ logs: duplicate ? [{
+            inspection_site_id: site.id,
+            employee_id: "emp-1",
+            worksite_id: site.worksite_id,
+            inspected_at: new Date().toISOString(),
+          }] : [] });
+        case "/api/inspection/logs":
+          expect(init?.method).toBe("POST");
+          return duplicate
+            ? Response.json({ error: "오늘 이미 점검을 완료한 점검지입니다." }, { status: 400 })
+            : Response.json({ log: {} });
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<GuardNfcEntryPage />);
+
+    expect(screen.getByRole("heading", { name: "순찰(NFC 태깅)" })).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "NFC 점검" });
+    expect(await within(dialog).findByText(
+      duplicate ? "오늘 이미 점검을 완료한 점검지입니다." : "NFC 태그 점검이 저장되었습니다.",
+    )).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: duplicate ? "닫기" : "완료", exact: true }));
+    expect(screen.getByRole("article", { name: "정문 체크 완료" })).toBeInTheDocument();
+    expect(screen.getByText("1/1완료 (100%)")).toBeInTheDocument();
+    expect(window.location.pathname).toBe(tagPath);
+    expect(window.location.search).toBe("");
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
   });
 
   it("keeps the loaded list and handles another tag after closing the success dialog", async () => {

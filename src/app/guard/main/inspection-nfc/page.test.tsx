@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import GuardInspectionNfcPage from "./page";
+import { GuardInspectionNfcScreen } from "./inspection-nfc-screen";
 
 const qrPayload = {
   type: "ollbareun-site-inspection",
@@ -37,7 +37,7 @@ function stubInspectionLogFetch() {
   return fetch;
 }
 
-describe("guard inspection NFC page", () => {
+describe("guard inspection NFC screen (legacy presentation)", () => {
   it("uses the cleaner title and marks only today's own worksite inspections complete", async () => {
     window.sessionStorage.setItem("ollbareun.guard.session", JSON.stringify({ employee: { id: "emp-1", name: "홍길동", role: "미화원" }, worksite: { id: "work-1" } }));
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -52,7 +52,7 @@ describe("guard inspection NFC page", () => {
         { inspection_site_id: "site-2", employee_id: "emp-1", worksite_id: "work-1", inspected_at: "2000-01-01T00:00:00Z" },
       ] });
     }));
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
     expect(screen.getByRole("heading", { name: "청소구역(NFC태그)" })).toBeInTheDocument();
     const front = await screen.findByText("정문");
     expect(within(front.closest("li")!).getByText("점검완료")).toBeInTheDocument();
@@ -74,7 +74,7 @@ describe("guard inspection NFC page", () => {
     const encodedPayload = encodeURIComponent(JSON.stringify(qrPayload));
     window.history.pushState({}, "", `/guard/main/inspection-nfc?payload=${encodedPayload}`);
 
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
@@ -113,7 +113,7 @@ describe("guard inspection NFC page", () => {
     vi.stubGlobal("fetch", fetch);
     window.history.pushState({}, "", "/guard/main/inspection-nfc?s=site-1");
 
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith("/api/inspection/sites/site-1");
@@ -136,7 +136,7 @@ describe("guard inspection NFC page", () => {
     vi.stubGlobal("fetch", fetch);
     window.history.pushState({}, "", "/guard/main/inspection-nfc?s=site-1");
 
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
 
     expect(await screen.findByText("배정된 근무지의 점검지만 조회할 수 있습니다.")).toBeInTheDocument();
     expect(screen.queryByText("NFC 태그 자료를 읽었습니다. 처리 중입니다.")).not.toBeInTheDocument();
@@ -166,7 +166,7 @@ describe("guard inspection NFC page", () => {
     vi.stubGlobal("fetch", fetch);
     window.history.pushState({}, "", "/guard/main/inspection-nfc?s=site-1");
 
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
@@ -205,7 +205,7 @@ describe("guard inspection NFC page", () => {
     vi.stubGlobal("fetch", fetch);
     window.history.pushState({}, "", "/guard/main/inspection-nfc?s=site-1");
 
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
@@ -231,7 +231,7 @@ describe("guard inspection NFC page", () => {
     });
     const nfcUrl = `https://example.com/guard/main/inspection-nfc?payload=${encodeURIComponent(JSON.stringify(qrPayload))}`;
 
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
 
     await waitFor(() => {
       expect(reader?.scan).toHaveBeenCalled();
@@ -263,7 +263,7 @@ describe("guard inspection NFC page", () => {
   it("shows guidance when Web NFC is not supported", async () => {
     const fetch = stubInspectionLogFetch();
 
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
 
     expect(await screen.findByText("이 브라우저에서는 NFC 태그 읽기를 사용할 수 없습니다.")).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalledWith("/api/inspection/logs", expect.objectContaining({ method: "POST" }));
@@ -273,7 +273,7 @@ describe("guard inspection NFC page", () => {
     const fetch = stubInspectionLogFetch();
     window.history.pushState({}, "", "/guard/main/inspection-nfc?payload=not-json");
 
-    render(<GuardInspectionNfcPage />);
+    render(<GuardInspectionNfcScreen />);
 
     expect(await screen.findByText("QR 코드 내용을 읽을 수 없습니다.")).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalledWith("/api/inspection/logs", expect.objectContaining({ method: "POST" }));

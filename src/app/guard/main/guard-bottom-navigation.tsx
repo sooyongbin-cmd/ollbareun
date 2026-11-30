@@ -18,6 +18,7 @@ const items = [
 
 export default function GuardBottomNavigation() {
   const pathname = usePathname();
+  const activePath = pathname === "/guard/main/inspection-nfc" ? "/guard/main/work" : pathname;
   const patrolEnabled = useGuardPatrolVisibility();
   const { canAccessWorkReports, canAccessAttendance, canAccessSafetyEducation } = useGuardScheduleAvailability();
 
@@ -28,7 +29,7 @@ export default function GuardBottomNavigation() {
     >
       <div className="guard-footer-items">
         {items.map((item) => {
-          const active = item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
+          const active = item.exact ? activePath === item.href : activePath === item.href || activePath.startsWith(`${item.href}/`);
           const disabled = item.href === "/guard/main/work"
             ? !patrolEnabled || !canAccessWorkReports
             : item.href === "/guard/main/special-remarks"

@@ -1,5 +1,2 @@
-import { GuardInspectionNfcScreen } from "./inspection-nfc-screen";
-
-export default function GuardInspectionNfcPage() {
-  return <GuardInspectionNfcScreen />;
-}
+// Keep the URL already written to NFC tags as an entry point to the patrol screen.
+export { default } from "../work/page";

@@ -107,6 +107,8 @@ export default function GuardPushRegister() {
   const [showPushErrorModal, setShowPushErrorModal] = useState(false);
   const [pushErrorTitle, setPushErrorTitle] = useState("");
   const [pushErrorBody, setPushErrorBody] = useState("");
+  const [needsPermission, setNeedsPermission] = useState(false);
+  const [requestingPermission, setRequestingPermission] = useState(false);
   const notificationQueueRef = useRef<Notification[]>([]);
   const activeNotificationRef = useRef<Notification | null>(null);
   const seenNotificationKeysRef = useRef(new Set<string>());
@@ -201,167 +203,163 @@ export default function GuardPushRegister() {
     setShowPushErrorModal(true);
   }, []);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
+  const registerPush = useCallback(async () => {
+    const sessionInfo = readStoredGuardSessionInfo();
 
-    async function registerPush() {
-      const sessionInfo = readStoredGuardSessionInfo();
+    // 1. Check support
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      showPushError("푸시 알림을 사용할 수 없음", "이 브라우저는 Service Worker 또는 PushManager를 지원하지 않습니다.");
+      console.warn("Push notifications are not supported in this browser.");
+      return;
+    }
+    // 2. Get employee ID from session
+    const employeeId = sessionInfo.employeeId;
 
-      // 1. Check support
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-        showPushError("푸시 알림을 사용할 수 없음", "이 브라우저는 Service Worker 또는 PushManager를 지원하지 않습니다.");
-        console.warn("Push notifications are not supported in this browser.");
-        return;
-      }
-      // 2. Get employee ID from session
-      const employeeId = sessionInfo.employeeId;
-
-      if (!employeeId) {
-        console.log("No active guard employee session. Skipping push subscription.");
-        return;
-      }
-      // 3. Register service worker
-      let registration: ServiceWorkerRegistration;
-      try {
-        registration = await registerAppPushWorker("guard");
-        console.log("Service Worker registered successfully:", registration);
-      } catch (err) {
-        showPushError(
-          "서비스워커 등록 실패",
-          err instanceof Error ? err.message : "푸시 알림 수신에 필요한 /sw.js 등록에 실패했습니다.",
-        );
-        console.error("Service Worker registration failed:", err);
-        return;
-      }
-
-      // 4. Request notification permission
-      if (Notification.permission === "default") {
-        try {
-          const permission = await Notification.requestPermission();
-          if (permission !== "granted") {
-            showPushError(
-              "알림 권한이 허용되지 않음",
-              "브라우저 알림 권한을 허용해야 교육알림 Push를 받을 수 있습니다.",
-            );
-            console.log("Notification permission denied by user.");
-            return;
-          }
-        } catch (err) {
-          showPushError(
-            "알림 권한 요청 실패",
-            err instanceof Error ? err.message : "브라우저 알림 권한 요청 중 오류가 발생했습니다.",
-          );
-          console.error("Failed to request notification permission:", err);
-          return;
-        }
-      } else if (Notification.permission === "denied") {
-        showPushError("알림 권한 차단됨", "브라우저 설정에서 알림 권한을 다시 허용해야 교육알림 Push를 받을 수 있습니다.");
-        console.log("Notification permission was previously denied.");
-        return;
-      }
-      // 5. Subscribe or retrieve existing subscription
-      try {
-        const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-        if (!vapidPublicKey) {
-          showPushError("푸시 알림 설정 오류", "푸시 구독을 생성할 수 없어 알림 연결을 완료하지 못했습니다.");
-          console.error("NEXT_PUBLIC_VAPID_PUBLIC_KEY is not defined in environment variables.");
-          return;
-        }
-
-        const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
-        let subscription = await registration.pushManager.getSubscription();
-
-        if (subscription && subscription.options && subscription.options.applicationServerKey) {
-          const subscriptionKeyBytes = new Uint8Array(subscription.options.applicationServerKey);
-          let keysMatch = applicationServerKey.length === subscriptionKeyBytes.length;
-          if (keysMatch) {
-            for (let i = 0; i < applicationServerKey.length; i++) {
-              if (applicationServerKey[i] !== subscriptionKeyBytes[i]) {
-                keysMatch = false;
-                break;
-              }
-            }
-          }
-          if (!keysMatch) {
-            console.log("VAPID public key mismatched. Unsubscribing existing push subscription...");
-            await subscription.unsubscribe();
-            subscription = null;
-          }
-        }
-
-        const hadExistingSubscription = Boolean(subscription);
-
-        if (!subscription) {
-          subscription = await registration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: applicationServerKey,
-          });
-        }
-
-        // Convert subscription keys to base64
-        const subscriptionJson = subscription.toJSON();
-        const endpoint = subscriptionJson.endpoint;
-        const p256dh = subscriptionJson.keys?.p256dh;
-        const auth = subscriptionJson.keys?.auth;
-
-        if (!endpoint || !p256dh || !auth) {
-          showPushError("푸시 구독 정보 확인 실패", "브라우저에서 푸시 구독 정보를 받지 못했습니다.");
-          console.error("Invalid subscription keys received from PushManager.");
-          return;
-        }
-
-        const storedPushRegistration = readStoredGuardPushRegistration();
-        const alreadySavedCurrentEndpoint =
-          hadExistingSubscription &&
-          storedPushRegistration?.employeeId === employeeId &&
-          storedPushRegistration.endpoint === endpoint;
-
-        if (alreadySavedCurrentEndpoint) {
-          console.log("Push subscription server save skipped because the current endpoint is already cached.");
-          return;
-        }
-
-        // 6. Send subscription to our server API
-        const response = await fetch("/api/notifications/subscribe", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            employeeId,
-            subscription: {
-              endpoint,
-              keys: {
-                p256dh,
-                auth,
-              },
-            },
-          }),
-        });
-
-        if (!response.ok) {
-          const payload = await response.json().catch(() => null);
-          throw new Error(payload?.error ?? `Server returned status ${response.status}`);
-        }
-
-        console.log("Push subscription successfully saved to backend.");
-        writeStoredGuardPushRegistration({ employeeId, endpoint });
-      } catch (err) {
-        showPushError(
-          "푸시 알림 연결 실패",
-          err instanceof Error ? err.message : "브라우저 구독 생성 또는 서버 저장 중 오류가 발생했습니다.",
-        );
-        console.error("Failed to subscribe to push notification:", err);
-      }
+    if (!employeeId) {
+      console.log("No active guard employee session. Skipping push subscription.");
+      return;
+    }
+    setNeedsPermission(Notification.permission === "default");
+    if (Notification.permission === "default") return;
+    if (Notification.permission === "denied") {
+      showPushError("알림 권한 차단됨", "설정에서 올바름 근무자의 알림을 허용해 주세요.");
+      return;
+    }
+    // 3. Register service worker
+    let registration: ServiceWorkerRegistration;
+    try {
+      registration = await registerAppPushWorker("guard");
+      console.log("Service Worker registered successfully:", registration);
+    } catch (err) {
+      showPushError(
+        "서비스워커 등록 실패",
+        err instanceof Error ? err.message : "푸시 알림 수신에 필요한 /sw.js 등록에 실패했습니다.",
+      );
+      console.error("Service Worker registration failed:", err);
+      return;
     }
 
-    // Wait a bit for the page to settle before requesting permissions
+    // 5. Subscribe or retrieve existing subscription
+    try {
+      const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      if (!vapidPublicKey) {
+        showPushError("푸시 알림 설정 오류", "푸시 구독을 생성할 수 없어 알림 연결을 완료하지 못했습니다.");
+        console.error("NEXT_PUBLIC_VAPID_PUBLIC_KEY is not defined in environment variables.");
+        return;
+      }
+
+      const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+      let subscription = await registration.pushManager.getSubscription();
+
+      if (subscription && subscription.options && subscription.options.applicationServerKey) {
+        const subscriptionKeyBytes = new Uint8Array(subscription.options.applicationServerKey);
+        let keysMatch = applicationServerKey.length === subscriptionKeyBytes.length;
+        if (keysMatch) {
+          for (let i = 0; i < applicationServerKey.length; i++) {
+            if (applicationServerKey[i] !== subscriptionKeyBytes[i]) {
+              keysMatch = false;
+              break;
+            }
+          }
+        }
+        if (!keysMatch) {
+          console.log("VAPID public key mismatched. Unsubscribing existing push subscription...");
+          await subscription.unsubscribe();
+          subscription = null;
+        }
+      }
+
+      const hadExistingSubscription = Boolean(subscription);
+
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: applicationServerKey,
+        });
+      }
+
+      // Convert subscription keys to base64
+      const subscriptionJson = subscription.toJSON();
+      const endpoint = subscriptionJson.endpoint;
+      const p256dh = subscriptionJson.keys?.p256dh;
+      const auth = subscriptionJson.keys?.auth;
+
+      if (!endpoint || !p256dh || !auth) {
+        showPushError("푸시 구독 정보 확인 실패", "브라우저에서 푸시 구독 정보를 받지 못했습니다.");
+        console.error("Invalid subscription keys received from PushManager.");
+        return;
+      }
+
+      const storedPushRegistration = readStoredGuardPushRegistration();
+      const alreadySavedCurrentEndpoint =
+        hadExistingSubscription &&
+        storedPushRegistration?.employeeId === employeeId &&
+        storedPushRegistration.endpoint === endpoint;
+
+      if (alreadySavedCurrentEndpoint) {
+        console.log("Push subscription server save skipped because the current endpoint is already cached.");
+        return;
+      }
+
+      // 6. Send subscription to our server API
+      const response = await fetch("/api/notifications/subscribe", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          employeeId,
+          subscription: {
+            endpoint,
+            keys: {
+              p256dh,
+              auth,
+            },
+          },
+        }),
+      });
+
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error ?? `Server returned status ${response.status}`);
+      }
+
+      console.log("Push subscription successfully saved to backend.");
+      writeStoredGuardPushRegistration({ employeeId, endpoint });
+    } catch (err) {
+      showPushError(
+        "푸시 알림 연결 실패",
+        err instanceof Error ? err.message : "브라우저 구독 생성 또는 서버 저장 중 오류가 발생했습니다.",
+      );
+      console.error("Failed to subscribe to push notification:", err);
+    }
+  }, [showPushError]);
+
+  async function enableNotifications() {
+    setRequestingPermission(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission === "granted") {
+        await registerPush();
+      } else if (permission === "denied") {
+        setNeedsPermission(false);
+        showPushError("알림 권한 차단됨", "설정에서 올바름 근무자의 알림을 허용해 주세요.");
+      }
+    } catch {
+      showPushError("알림 권한 요청 실패", "알림 켜기를 다시 눌러 주세요.");
+    } finally {
+      setRequestingPermission(false);
+    }
+  }
+
+  useEffect(() => {
+    // Wait a bit for the page to settle before checking the session
     const timer = setTimeout(() => {
       registerPush();
     }, 1500);
 
     return () => clearTimeout(timer);
-  }, [showPushError]);
+  }, [registerPush]);
 
   // Listen to in-app messages broadcasted by the Service Worker when app is in the foreground
   useEffect(() => {
@@ -403,6 +401,12 @@ export default function GuardPushRegister() {
 
   return (
     <>
+      {pathname === "/guard/main" && needsPermission && (
+        <button type="button" className="my-3 w-full rounded-lg bg-blue-700 p-3 text-white"
+          disabled={requestingPermission} onClick={enableNotifications}>
+          {requestingPermission ? "알림 권한 확인 중…" : "알림 켜기"}
+        </button>
+      )}
       <AlertModal
         isOpen={showInAppModal}
         onClose={handleInAppModalClose}

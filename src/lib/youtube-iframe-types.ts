@@ -6,7 +6,6 @@ export type YoutubePlayer = {
   setPlaybackRate: (suggestedRate: number) => void;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
   playVideo: () => void;
-  pauseVideo: () => void;
 };
 
 export type YoutubeApi = {

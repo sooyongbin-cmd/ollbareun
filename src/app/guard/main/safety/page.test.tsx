@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GuardSafetyEducationPage from "./page";
@@ -38,7 +38,6 @@ class MockYoutubePlayer {
     this.currentTime = seconds;
   });
   playVideo = vi.fn();
-  pauseVideo = vi.fn();
 
   constructor(
     _element: HTMLIFrameElement,
@@ -239,6 +238,8 @@ describe("guard safety education page", () => {
     expect(await screen.findByRole("button", { name: `${fireTitle} (일일)` })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: `${fireTitle} (일일)` }));
     const iframe = await screen.findByTitle(fireTitle);
+    expect(iframe).toHaveAttribute("src", expect.stringContaining("controls=0"));
+    expect(screen.queryByRole("button", { name: /^(재생|일시정지)$/ })).toBeNull();
     expect(playerInstances).toHaveLength(0);
 
     fireEvent.load(iframe);
@@ -246,28 +247,6 @@ describe("guard safety education page", () => {
     await waitFor(() => {
       expect(playerInstances).toHaveLength(1);
     });
-  });
-
-  it("hides YouTube controls and lets the worker play and pause below the video", async () => {
-    render(<GuardSafetyEducationPage />);
-
-    await screen.findByRole("button", { name: `${fireTitle} (일일)` });
-    const iframe = await loadInitialYoutubeIframe();
-    const player = playerInstances[0];
-
-    expect(iframe).toHaveAttribute("src", expect.stringContaining("controls=0"));
-    expect(screen.getByRole("button", { name: "재생" })).toBeDisabled();
-
-    act(() => player.options.events?.onReady?.({ target: player }));
-    fireEvent.click(screen.getByRole("button", { name: "재생" }));
-    expect(player.playVideo).toHaveBeenCalledOnce();
-
-    act(() => player.options.events?.onStateChange?.({ data: 1 }));
-    fireEvent.click(screen.getByRole("button", { name: "일시정지" }));
-    expect(player.pauseVideo).toHaveBeenCalledOnce();
-
-    act(() => player.options.events?.onStateChange?.({ data: 2 }));
-    expect(screen.getByRole("button", { name: "재생" })).toBeEnabled();
   });
 
   it("refreshes the displayed duration from the YouTube player when the modal opens", async () => {

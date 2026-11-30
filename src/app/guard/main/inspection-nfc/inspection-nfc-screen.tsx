@@ -19,7 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { isStandaloneApp } from "@/lib/in-app-browser";
+import { isCurrentInAppBrowser, isStandaloneApp } from "@/lib/in-app-browser";
 import { readStoredGuardSession, readStoredGuardSessionSnapshot, subscribeToGuardSessionChange } from "../../guard-session-storage";
 import styles from "./page.module.css";
 
@@ -352,7 +352,11 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
 
     const initialSource = resumeScanAfterUrl ? null : getInitialSourceFromUrl();
     if (initialSource) {
-      if (!isAppContext) {
+      const userAgent = navigator.userAgent;
+      const isSafari = /\bVersion\/[\d.]+.*\bSafari\//.test(userAgent)
+        && !/\b(?:Chrome|Chromium|CriOS|Edg|EdgA|EdgiOS|Firefox|FxiOS|OPR|OPiOS|DuckDuckGo)\//i.test(userAgent)
+        && !isCurrentInAppBrowser();
+      if (!isAppContext && !isSafari) {
         setShowAppRequired(true);
         return;
       }

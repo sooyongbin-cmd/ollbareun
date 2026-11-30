@@ -85,11 +85,22 @@ describe("guard work page", () => {
     expect(screen.getByRole("article", { name: "후문 미완료" })).toBeInTheDocument();
   });
 
-  it.each([false, true])("processes an NFC app launch on the patrol screen (duplicate: %s)", async (duplicate) => {
+  it.each([
+    { launch: "Android app", duplicate: false },
+    { launch: "Android app", duplicate: true },
+    { launch: "iPhone Safari", duplicate: false },
+    { launch: "iPhone Safari", duplicate: true },
+  ])("processes an NFC URL from $launch (duplicate: $duplicate)", async ({ launch, duplicate }) => {
     const tagPath = "/guard/main/inspection-nfc";
     const site = { id: "site-1", name: "정문", worksite_id: "work-1", worksite_name: "본사" };
     window.history.replaceState({}, "", `${tagPath}?s=site-1`);
-    vi.spyOn(document, "referrer", "get").mockReturnValue("android-app://guard.ollbareun.vercel.app");
+    if (launch === "iPhone Safari") {
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+      );
+    } else {
+      vi.spyOn(document, "referrer", "get").mockReturnValue("android-app://guard.ollbareun.vercel.app");
+    }
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       switch (String(input)) {
         case "/api/inspection/sites":

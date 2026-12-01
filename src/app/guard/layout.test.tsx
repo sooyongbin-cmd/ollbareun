@@ -18,10 +18,6 @@ vi.mock("./guard-install-prompt", () => ({
   default: () => <div data-testid="guard-install-prompt" />,
 }));
 
-vi.mock("./in-app-browser-checker", () => ({
-  default: () => <div data-testid="in-app-browser-checker" />,
-}));
-
 function resolveMetadata(metadata: Metadata) {
   return Promise.resolve(metadata) as unknown as ResolvingMetadata;
 }
@@ -89,7 +85,6 @@ describe("guard layout zoom scope", () => {
     expect(scope).toHaveStyle({ "--guard-font-scale": "1" });
     expect(screen.getByText("Guard child")).toBeInTheDocument();
     expect(screen.getByTestId("guard-install-prompt")).toBeInTheDocument();
-    expect(screen.getByTestId("in-app-browser-checker")).toBeInTheDocument();
   });
 
   it("applies the stored guard zoom scale", async () => {

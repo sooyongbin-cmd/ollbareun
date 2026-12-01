@@ -5,7 +5,6 @@ import {
 import type { Metadata, ResolvingMetadata } from "next";
 import GuardBrowserInfo from "./guard-browser-info";
 import GuardInstallPrompt from "./guard-install-prompt";
-import InAppBrowserChecker from "./in-app-browser-checker";
 import GuardZoomScope from "./guard-zoom-scope";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +48,6 @@ export default async function GuardLayout({
 }>) {
   return (
     <GuardZoomScope>
-      <InAppBrowserChecker />
       {children}
       <GuardBrowserInfo />
       <GuardInstallPrompt />

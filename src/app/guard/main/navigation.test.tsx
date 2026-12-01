@@ -777,47 +777,18 @@ describe("guard main navigation", () => {
     expect(document.getElementById("attendance-auth-required-section")).toBeInTheDocument();
   });
 
-  it("shows the NFC work link for role 미화원", () => {
-    const cleanerSession = {
+  it.each(["경비원", "미화원", "파견", "일용직", "", undefined])("enables patrol during work for role %s", (role) => {
+    writeStoredGuardSession({
       ...guardSession,
-      employee: {
-        ...guardSession.employee,
-        role: "미화원",
-      },
-    };
-    window.sessionStorage.setItem("ollbareun.guard.session", JSON.stringify(cleanerSession));
-
+      employee: { ...guardSession.employee, role },
+      scheduledAttendances: guardSession.scheduledAttendances.map(schedule => ({
+        ...schedule, work_intime: schedule.intime,
+      })),
+    });
     render(<GuardMainPage />);
-
     expect(screen.getByRole("link", { name: "순찰" })).toHaveAttribute("href", "/guard/main/work");
-    expect(document.querySelector('a[href="/guard/main/inspection"]')).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "순찰(QR코드)" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "순찰(NFC태그)" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "현장점검" })).not.toBeInTheDocument();
-  });
-
-  it("hides the actual patrol link for role 파견 but keeps other menus", () => {
-    const dispatchSession = {
-      ...guardSession,
-      employee: {
-        ...guardSession.employee,
-        role: "파견",
-      },
-    };
-    window.sessionStorage.setItem("ollbareun.guard.session", JSON.stringify(dispatchSession));
-
-    render(<GuardMainPage />);
-
-    expect(screen.queryByRole("link", { name: "순찰" })).not.toBeInTheDocument();
-    expect(document.querySelector('a[href="/guard/main/work"]')).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "안전교육" })).toBeDisabled();
-    expect(screen.getByRole("link", { name: "특이사항 보고" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "근무 정보" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "순찰(QR코드)" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "순찰(NFC태그)" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "청소구역(QR코드)" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "청소구역(NFC태그)" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "현장점검" })).not.toBeInTheDocument();
+    act(() => clearStoredGuardSession());
+    expect(screen.getByRole("button", { name: "순찰" })).toBeDisabled();
   });
 
   it("keeps NFC-only navigation when USE_QR_CODE config is N", () => {
@@ -860,24 +831,6 @@ describe("guard main navigation", () => {
     expect(screen.getByRole("link", { name: "순찰" })).toHaveAttribute("href", "/guard/main/work");
   });
 
-  it.each([undefined, "", "관리자"])("hides patrol for an absent or unrecognized role (%s)", (role) => {
-    window.sessionStorage.setItem("ollbareun.guard.session", JSON.stringify({
-      ...guardSession, employee: { ...guardSession.employee, role },
-    }));
-    render(<GuardMainPage />);
-    expect(screen.queryByRole("link", { name: "순찰" })).not.toBeInTheDocument();
-  });
 
-  it("updates patrol visibility on session changes and logout", () => {
-    writeStoredGuardSession(guardSession);
-    render(<GuardMainPage />);
-    expect(screen.getByRole("link", { name: "순찰" })).toBeInTheDocument();
-    act(() => writeStoredGuardSession({ ...guardSession, employee: { ...guardSession.employee, role: "파견" } }));
-    expect(screen.queryByRole("link", { name: "순찰" })).not.toBeInTheDocument();
-    act(() => writeStoredGuardSession({ ...guardSession, employee: { ...guardSession.employee, role: "미화원" } }));
-    expect(screen.getByRole("link", { name: "순찰" })).toBeInTheDocument();
-    act(() => clearStoredGuardSession());
-    expect(screen.queryByRole("link", { name: "순찰" })).not.toBeInTheDocument();
-  });
 });
 

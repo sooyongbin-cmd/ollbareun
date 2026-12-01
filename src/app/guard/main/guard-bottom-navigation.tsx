@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { cn } from "@/lib/utils";
-import { useGuardPatrolVisibility } from "./use-guard-patrol-visibility";
 import { useGuardScheduleAvailability } from "./use-guard-schedule-availability";
 
 const items = [
@@ -19,7 +18,6 @@ const items = [
 export default function GuardBottomNavigation() {
   const pathname = usePathname();
   const activePath = pathname === "/guard/main/inspection-nfc" ? "/guard/main/work" : pathname;
-  const patrolEnabled = useGuardPatrolVisibility();
   const { canAccessWorkReports, canAccessAttendance, canAccessSafetyEducation } = useGuardScheduleAvailability();
 
   return (
@@ -30,13 +28,11 @@ export default function GuardBottomNavigation() {
       <div className="guard-footer-items">
         {items.map((item) => {
           const active = item.exact ? activePath === item.href : activePath === item.href || activePath.startsWith(`${item.href}/`);
-          const disabled = item.href === "/guard/main/work"
-            ? !patrolEnabled || !canAccessWorkReports
-            : item.href === "/guard/main/special-remarks"
-              ? !canAccessWorkReports
-              : item.href === "/guard/main/attendance"
-                ? !canAccessAttendance
-                : item.href === "/guard/main/safety" && !canAccessSafetyEducation;
+          const disabled = item.href === "/guard/main/work" || item.href === "/guard/main/special-remarks"
+            ? !canAccessWorkReports
+            : item.href === "/guard/main/attendance"
+              ? !canAccessAttendance
+              : item.href === "/guard/main/safety" && !canAccessSafetyEducation;
 
           if (disabled) {
             return (

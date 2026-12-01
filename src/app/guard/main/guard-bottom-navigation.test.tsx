@@ -19,31 +19,24 @@ describe("guard footer patrol visibility", () => {
     work_date: "2026-05-26",
     intime: "2026-05-26T00:00:00.000Z",
     outtime: "2026-05-26T09:00:00.000Z",
-    work_intime: null,
+    work_intime: "2026-05-26T00:00:00.000Z",
     work_outtime: null,
   }]) {
     writeStoredGuardSession({ employee: { id: "test-employee", role }, scheduledAttendances });
   }
 
-  it.each(["경비원", "미화원"])("shows the active NFC work link for %s", (role) => {
+  it.each(["경비원", "미화원", "일용직", "파견", "", undefined])("shows the active NFC work link for %s", (role) => {
     writeSession(role);
     render(<GuardBottomNavigation />);
     expect(screen.getByRole("link", { name: "점검" })).toHaveAttribute("href", "/guard/main/work");
     expect(screen.getByRole("link", { name: "점검" })).toHaveAttribute("aria-current", "page");
   });
 
-  it.each(["파견", "", undefined])("hides inspection but keeps the other available links for %s", (role) => {
-    writeSession(role);
-    render(<GuardBottomNavigation />);
-    expect(screen.queryByRole("link", { name: "점검" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("link")).toHaveLength(4);
-  });
-
   it("updates when the role changes and when the session is cleared", () => {
     writeSession("경비원");
     render(<GuardBottomNavigation />);
     act(() => writeSession("파견"));
-    expect(screen.queryByRole("link", { name: "점검" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "점검" })).toBeInTheDocument();
     act(() => writeSession("미화원"));
     expect(screen.getByRole("link", { name: "점검" })).toBeInTheDocument();
     act(() => clearStoredGuardSession());
@@ -94,6 +87,6 @@ describe("guard footer patrol visibility", () => {
     render(<GuardBottomNavigation />);
 
     expect(screen.getByRole("button", { name: "출퇴근" })).toBeDisabled();
-    expect(screen.getByRole("link", { name: "점검" })).toHaveAttribute("href", "/guard/main/work");
+    expect(screen.getByRole("button", { name: "점검" })).toBeDisabled();
   });
 });

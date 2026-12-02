@@ -77,10 +77,9 @@ type CompletionDialogState = {
 };
 
 type EducationReminderExecutionResult = {
-  registeredCount: number;
-  scheduledAt?: string;
-  minutesUntil?: number;
-  scheduleStatus?: "none" | "unknown";
+  notifiedEmployeeIds: string[];
+  unregisteredCount: number;
+  failedEmployees: { employeeId: string }[];
 };
 
 function educationDisplayLabel(type: EducationType) {
@@ -176,7 +175,7 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
     setIsRunningReminder(true);
 
     try {
-      const response = await fetch("/api/notifications/education-reminders/run", {
+      const response = await fetch("/api/education/reminders/send", {
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
@@ -185,7 +184,7 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
       const payload = await response.json().catch(() => null);
 
       if (!response.ok) {
-        throw new Error(payload?.error ?? "교육알림 등록에 실패했습니다.");
+        throw new Error(payload?.error ?? "교육알림 전송에 실패했습니다.");
       }
 
       setRunResult(payload as EducationReminderExecutionResult);
@@ -417,23 +416,25 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
         <DialogContent className="dark:text-white" {...(!isRunningReminder && !runError ? { "aria-describedby": undefined } : {})}>
           <DialogHeader>
             <DialogTitle>
-              {isRunningReminder ? "교육알림 등록 중" : runError ? "교육알림 등록 실패" : "교육알림 등록 완료"}
+              {isRunningReminder ? "교육알림 전송 중" : runError ? "교육알림 전송 실패" : "교육알림 전송 결과"}
             </DialogTitle>
             {isRunningReminder || runError ? (
               <DialogDescription>
-                {isRunningReminder ? "조회 목록의 미이수 직원에게 교육알림을 등록하고 있습니다."
-                  : "교육알림을 등록하지 못했습니다."}
+                {isRunningReminder ? "조회 목록의 미이수 직원에게 교육알림을 보내고 있습니다."
+                  : "교육알림을 보내지 못했습니다."}
               </DialogDescription>
             ) : null}
           </DialogHeader>
           {isRunningReminder ? <ManagerLoadingMessage /> : runError ? (
             <p role="alert" className="text-sm text-destructive">{runError}</p>
           ) : runResult ? (
-            <p className="text-sm">{runResult.registeredCount === 0 ? "등록된 교육알림이 없습니다." : <>
-              교육알림 {runResult.registeredCount}건을 등록했습니다. {runResult.scheduledAt
-                ? `약 ${runResult.minutesUntil}분 후 전송 예정입니다.`
-                : runResult.scheduleStatus === "none" ? "활성화된 교육알림 크론이 없습니다." : "전송 예정 시각을 확인할 수 없습니다."}
-            </>}</p>
+            <div className="space-y-1 text-sm">
+              <p>{runResult.notifiedEmployeeIds.length > 0
+                ? `교육알림을 ${runResult.notifiedEmployeeIds.length}명에게 전송했습니다.`
+                : "전송된 교육알림이 없습니다."}</p>
+              {runResult.unregisteredCount > 0 && <p>알림 미등록 {runResult.unregisteredCount}명</p>}
+              {runResult.failedEmployees.length > 0 && <p>전송 실패 {runResult.failedEmployees.length}명</p>}
+            </div>
           ) : null}
           {!isRunningReminder ? (
             <DialogFooter>

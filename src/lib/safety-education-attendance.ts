@@ -94,7 +94,7 @@ function employeeName(record: AttendanceRecord | CompletionRecord) {
   return employee?.name ?? "";
 }
 
-function getAttendanceQuery(dateFrom: string, dateToExclusive: string, employeeId?: string) {
+function getAttendanceQuery(dateFrom: string, dateToExclusive: string, employeeId?: string, employeeIds?: string[]) {
   const start = kstDateTime(dateFrom);
   const end = kstDateTime(dateToExclusive);
   const supabase = getSupabaseAdmin();
@@ -105,6 +105,7 @@ function getAttendanceQuery(dateFrom: string, dateToExclusive: string, employeeI
     .or(`and(work_intime.gte.${start},work_intime.lt.${end}),and(outtime.gte.${start},outtime.lt.${end})`)
     .order("work_date", { ascending: true })
     .order("employee_id", { ascending: true });
+    if (employeeIds) query.in("employee_id", employeeIds);
     return (employeeId ? query.eq("employee_id", employeeId) : query).range(from, to);
   };
 }
@@ -121,6 +122,18 @@ function getWorkDateAttendanceQuery(dateFrom: string, dateToExclusive: string, e
     .order("employee_id", { ascending: true });
     return (employeeId ? query.eq("employee_id", employeeId) : query).range(from, to);
   };
+}
+
+export async function listDailyEducationAttendingEmployeeIds(date: string, employeeIds: string[]) {
+  if (!isValidDate(date)) throw new Error("조회 날짜를 확인하세요.");
+  if (employeeIds.length === 0) return [];
+
+  const nextDate = new Date(`${date}T00:00:00.000Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const rows = await readAll<AttendanceRecord>(
+    getAttendanceQuery(date, nextDate.toISOString().slice(0, 10), undefined, employeeIds),
+  );
+  return [...new Set(rows.map((row) => row.employee_id))];
 }
 
 export async function loadDailyEducationAttendance(date = educationToday()): Promise<{

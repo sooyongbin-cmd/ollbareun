@@ -1,6 +1,7 @@
 vi.mock("@/lib/manager-auth", () => ({ getManagerUser: vi.fn().mockResolvedValue({ id: "manager-1" }) }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sendEducationReminderNotifications } from "@/lib/education-reminder-notifications";
+import { educationToday } from "@/lib/education-periods";
 import { POST } from "./route";
 
 vi.mock("@/lib/education-reminder-notifications", () => ({
@@ -24,14 +25,28 @@ describe("POST /api/education/reminders/send", () => {
   });
 
   it("passes employee ids to the reminder sender", async () => {
+    const employeeIds = ["a1e11111-1111-4111-8111-111111111111"];
+    const workDate = educationToday();
     const response = await POST(
       new Request("http://localhost/api/education/reminders/send", {
         method: "POST",
-        body: JSON.stringify({ employeeIds: ["employee-1"] }),
+        body: JSON.stringify({ workDate, employeeIds }),
       }),
     );
 
     await expect(response.json()).resolves.toMatchObject({ success: true, successCount: 1 });
-    expect(sendEducationReminderNotifications).toHaveBeenCalledWith({ employeeIds: ["employee-1"] });
+    expect(sendEducationReminderNotifications).toHaveBeenCalledWith({ workDate, employeeIds });
   });
+  it.each([
+    { workDate: "2000-01-01", employeeIds: [] },
+    { workDate: educationToday() },
+  ])("rejects invalid scope before sending", async (body) => {
+    const response = await POST(new Request("http://localhost/api/education/reminders/send", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }));
+    expect(response.status).toBe(400);
+    expect(sendEducationReminderNotifications).not.toHaveBeenCalled();
+  });
+
 });

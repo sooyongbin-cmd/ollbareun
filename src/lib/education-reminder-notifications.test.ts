@@ -1,8 +1,11 @@
 import webpush from "web-push";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { listDailyEducationAttendingEmployeeIds } from "./safety-education-attendance";
 import { sendWorkerEducationApns } from "./worker-apns";
 import { sendEducationReminderNotifications } from "./education-reminder-notifications";
+
+vi.mock("./safety-education-attendance", () => ({ listDailyEducationAttendingEmployeeIds: vi.fn() }));
 
 vi.mock("./worker-apns", () => ({ sendWorkerEducationApns: vi.fn() }));
 
@@ -17,9 +20,16 @@ vi.mock("@/lib/supabase-admin", () => ({
   getSupabaseAdmin: vi.fn(),
 }));
 
-function createSelectResult(data: unknown[]) {
+const workDate = "2026-10-07";
+const employeeIds = ["employee-1", "employee-2", "employee-3", "employee-4"];
+
+function pagedRows(data: unknown[]) {
   return {
-    select: vi.fn().mockResolvedValue({ data, error: null }),
+    select: vi.fn().mockReturnThis(),
+    in: vi.fn().mockReturnThis(),
+    or: vi.fn().mockReturnThis(),
+    order: vi.fn().mockReturnThis(),
+    range: vi.fn().mockResolvedValue({ data, error: null }),
   };
 }
 
@@ -31,22 +41,32 @@ describe("sendEducationReminderNotifications", () => {
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = "public-key";
     process.env.VAPID_PRIVATE_KEY = "private-key";
 
+    vi.mocked(listDailyEducationAttendingEmployeeIds).mockImplementation(async (_date, ids) =>
+      ids.filter((id) => id !== "employee-4"));
     const from = vi.fn((table: string) => {
       if (table === "employees") {
-        return createSelectResult([
+        const employees = [
           { id: "employee-1", name: "홍길동", is_retired: false },
           { id: "employee-2", name: "이순신", is_retired: false },
           { id: "employee-3", name: "은퇴자", is_retired: true },
-        ]);
+          { id: "employee-4", name: "미출근자", is_retired: false },
+        ];
+        return { select: () => ({ in: (_column: string, ids: string[]) =>
+          Promise.resolve({ data: employees.filter((employee) => ids.includes(employee.id)), error: null }) }) };
       }
       if (table === "education_resources") {
-        return createSelectResult([{ id: "resource-1" }, { id: "resource-2" }]);
+        return pagedRows([
+          { id: "daily", title: "일일교육", education_type: "일일", startdate: workDate, enddate: workDate, created_at: "2026-10-07T00:00:00Z" },
+          { id: "monthly", title: "월간교육", education_type: "월간", startdate: "2026-10-01", enddate: "2026-10-31", created_at: "2026-10-01T00:00:00Z" },
+          { id: "expired", title: "만료 교육", education_type: "일일", startdate: "2026-09-01", enddate: "2026-09-30", created_at: "2026-09-01T00:00:00Z" },
+        ]);
       }
       if (table === "education_completions") {
-        return createSelectResult([
-          { employee_id: "employee-1", resource_id: "resource-1", is_completed: true },
-          { employee_id: "employee-2", resource_id: "resource-1", is_completed: true },
-          { employee_id: "employee-2", resource_id: "resource-2", is_completed: true },
+        return pagedRows([
+          { id: "1", employee_id: "employee-1", title: "월간교육", education_type: "월간", work_date: "2026-10-03" },
+          { id: "2", employee_id: "employee-1", title: "일일교육", education_type: "일일", work_date: "2026-10-06" },
+          { id: "3", employee_id: "employee-2", title: "일일교육", education_type: "일일", work_date: workDate },
+          { id: "4", employee_id: "employee-2", title: "월간교육", education_type: "월간", work_date },
         ]);
       }
       if (table === "push_subscriptions") {
@@ -69,16 +89,12 @@ describe("sendEducationReminderNotifications", () => {
       throw new Error(`Unexpected table ${table}`);
     });
 
-    vi.mocked(getSupabaseAdmin).mockReturnValue({ from, rpc: vi.fn(() => ({ range: vi.fn().mockResolvedValue({ data: [
-      { employee_id: "employee-1", resource_id: "resource-1", is_completed: true },
-      { employee_id: "employee-2", resource_id: "resource-1", is_completed: true },
-      { employee_id: "employee-2", resource_id: "resource-2", is_completed: true },
-    ], error: null }) })) } as never);
+    vi.mocked(getSupabaseAdmin).mockReturnValue({ from } as never);
     vi.mocked(webpush.sendNotification).mockResolvedValue({} as never);
   });
 
   it("sends reminders to active employees with incomplete education and includes the safety URL", async () => {
-    const result = await sendEducationReminderNotifications();
+    const result = await sendEducationReminderNotifications({ workDate, employeeIds });
 
     expect(result.successCount).toBe(1);
     expect(result.notifiedEmployeeIds).toEqual(["employee-1"]);
@@ -88,6 +104,7 @@ describe("sendEducationReminderNotifications", () => {
     const payload = JSON.parse(vi.mocked(webpush.sendNotification).mock.calls[0][1] as string);
     expect(payload.data.url).toBe("/guard/main/safety");
     expect(payload.title).toContain("안전교육");
+    expect(payload.body).toBe("홍길동 님 1건의 교육을 이수해주세요.");
   });
 
   it("sends iOS reminders via APNs without requiring Web Push credentials", async () => {
@@ -95,7 +112,7 @@ describe("sendEducationReminderNotifications", () => {
     vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", undefined);
     vi.stubEnv("VAPID_PRIVATE_KEY", undefined);
     try {
-      const result = await sendEducationReminderNotifications();
+      const result = await sendEducationReminderNotifications({ workDate, employeeIds });
       expect(result.notifiedEmployeeIds).toEqual(["employee-1"]);
       expect(sendWorkerEducationApns).toHaveBeenCalledWith(endpoint, expect.objectContaining({
         title: "안전교육 이수 독려 알림",
@@ -109,13 +126,13 @@ describe("sendEducationReminderNotifications", () => {
   });
 
   it("limits reminder targets when employeeIds are provided", async () => {
-    await sendEducationReminderNotifications({ employeeIds: ["employee-2"] });
+    await sendEducationReminderNotifications({ workDate, employeeIds: ["employee-2"] });
 
     expect(webpush.sendNotification).not.toHaveBeenCalled();
   });
 
   it("does not send to everyone when an empty employeeIds filter is provided", async () => {
-    const result = await sendEducationReminderNotifications({ employeeIds: [] });
+    const result = await sendEducationReminderNotifications({ workDate, employeeIds: [] });
 
     expect(result.successCount).toBe(0);
     expect(webpush.sendNotification).not.toHaveBeenCalled();

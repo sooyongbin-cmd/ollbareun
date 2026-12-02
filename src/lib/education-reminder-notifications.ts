@@ -1,6 +1,7 @@
 import { sendWorkerEducationApns } from "./worker-apns";
-import { listEducationCompletions, readAllEducationRows } from "./education-completions";
+import { readAllEducationRows } from "./education-completions";
 import { educationPeriodStart, isEducationResourceForDate, type EducationType } from "./education-periods";
+import { listDailyEducationAttendingEmployeeIds } from "./safety-education-attendance";
 import webpush from "web-push";
 import { notificationBranding } from "./notification-branding";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
@@ -9,16 +10,6 @@ type EmployeeRow = {
   id: string;
   name: string;
   is_retired: boolean;
-};
-
-type EducationResourceRow = {
-  id: string;
-};
-
-type EducationCompletionRow = {
-  employee_id: string;
-  resource_id: string;
-  is_completed: boolean;
 };
 
 type PushSubscriptionRow = {
@@ -77,9 +68,12 @@ export type EducationReminderResult = {
   failedEmployees: { employeeId: string; employeeName: string; reason: string }[];
 };
 
-export type SendEducationReminderNotificationsInput = {
-  employeeIds?: string[];
+type SendEducationReminderNotificationsInput = {
+  workDate: string;
+  employeeIds: string[];
 };
+
+type EducationReminderTarget = Pick<EducationReminderJob, "work_record_id" | "employee_id" | "work_date">;
 
 const educationReminderUrl = "/guard/main/safety";
 
@@ -115,46 +109,18 @@ function getErrorReason(error: unknown) {
 }
 
 export async function sendEducationReminderNotifications(
-  input: SendEducationReminderNotificationsInput = {},
+  { workDate, employeeIds }: SendEducationReminderNotificationsInput,
 ): Promise<EducationReminderResult> {
-
   const supabase = getSupabaseAdmin();
-  const hasEmployeeFilter = Array.isArray(input.employeeIds);
-  const selectedEmployeeIds = new Set((input.employeeIds ?? []).filter(Boolean));
-
-  const [employeesResult, resourcesResult, completionsResult] = await Promise.all([
-    supabase.from("employees").select("id, name, is_retired"),
-    supabase.from("education_resources").select("id"),
-    listEducationCompletions(supabase).then((data) => ({ data, error: null })),
-  ]);
-
-  if (employeesResult.error) throw new Error(employeesResult.error.message);
-  if (resourcesResult.error) throw new Error(resourcesResult.error.message);
-
-  const employees = (employeesResult.data ?? []) as EmployeeRow[];
-  const resources = (resourcesResult.data ?? []) as EducationResourceRow[];
-  const completions = (completionsResult.data ?? []) as EducationCompletionRow[];
-
-  const totalResourceCount = resources.length;
-  const completedCountByEmployeeId = new Map<string, number>();
-  completions.forEach((completion) => {
-    if (completion.is_completed) {
-      completedCountByEmployeeId.set(
-        completion.employee_id,
-        (completedCountByEmployeeId.get(completion.employee_id) ?? 0) + 1,
-      );
-    }
+  const attendingIds = await listDailyEducationAttendingEmployeeIds(workDate, employeeIds);
+  const jobs = attendingIds.map((id) => ({ work_record_id: id, employee_id: id, work_date: workDate }));
+  const { employees, missingCounts } = await loadEducationReminderTargets(supabase, jobs);
+  const targets = employees.flatMap((employee) => {
+    const missingCount = missingCounts.get(employee.id) ?? 0;
+    return employee.is_retired || missingCount === 0 ? [] : [{
+      employeeId: employee.id, employeeName: employee.name, missingCount,
+    }];
   });
-
-  const targets = employees
-    .filter((employee) => !employee.is_retired)
-    .filter((employee) => !hasEmployeeFilter || selectedEmployeeIds.has(employee.id))
-    .map((employee) => ({
-      employeeId: employee.id,
-      employeeName: employee.name,
-      uncompletedCount: Math.max(totalResourceCount - (completedCountByEmployeeId.get(employee.id) ?? 0), 0),
-    }))
-    .filter((target) => target.uncompletedCount >= 1);
 
   const targetEmployeeIds = targets.map((target) => target.employeeId);
   let subscriptions: PushSubscriptionRow[] = [];
@@ -195,14 +161,7 @@ export async function sendEducationReminderNotifications(
         return;
       }
 
-      const payload = {
-        title: "안전교육 이수 독려 알림",
-        ...notificationBranding,
-        body: `${target.employeeName} 님 ${target.uncompletedCount}건의 교육을 이수해주세요.`,
-        data: {
-          url: educationReminderUrl,
-        },
-      };
+      const payload = attendanceReminderPayload(target.employeeName, target.missingCount);
 
       let employeeNotified = false;
       let lastErrorReason = "";
@@ -252,7 +211,7 @@ export async function sendEducationReminderNotifications(
   };
 }
 
-export function getMissingEducationCounts(jobs: EducationReminderJob[], resources: EducationResourceSnapshot[], completions: EducationCompletionSnapshot[]) {
+export function getMissingEducationCounts(jobs: EducationReminderTarget[], resources: EducationResourceSnapshot[], completions: EducationCompletionSnapshot[]) {
   const completionDatesByResource = new Map<string, string[]>();
   completions.forEach((completion) => {
     if (!educationTypeByKoreanName[completion.education_type]) return;
@@ -335,6 +294,53 @@ async function retryReminderJob(
   if (!data?.length) throw new Error(`알림 재시도 상태를 갱신하지 못했습니다: ${job.work_record_id}`);
 }
 
+async function loadEducationReminderTargets(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  jobs: EducationReminderTarget[],
+) {
+  if (jobs.length === 0) return { employees: [] as EmployeeRow[], missingCounts: new Map<string, number>() };
+  const employeeIds = [...new Set(jobs.map((job) => job.employee_id))];
+  const [employeesResult, resourceRows, completionRows] = await Promise.all([
+    supabase.from("employees").select("id, name, is_retired").in("id", employeeIds),
+    readAllEducationRows<EducationResourceSnapshot>((from, to) => supabase
+      .from("education_resources")
+      .select("id,title,created_at,education_type,startdate,enddate")
+      .order("title").order("id").range(from, to)),
+    (async () => {
+      const relevantTypes = ["일일", "월간", "분기", "반기"] as const;
+      const minimumWorkDate = jobs.reduce((minimum, job) => {
+        return relevantTypes.reduce((dateMinimum, type) => {
+          const periodStart = educationPeriodStart(educationTypeByKoreanName[type], job.work_date);
+          return periodStart < dateMinimum ? periodStart : dateMinimum;
+        }, minimum);
+      }, jobs[0].work_date);
+      const maximumWorkDate = jobs.reduce((maximum, job) => job.work_date > maximum ? job.work_date : maximum, jobs[0].work_date);
+
+      return readAllEducationRows<EducationCompletionSnapshot>((from, to) => supabase
+        .from("education_completions")
+        .select("id,employee_id,title,work_date,education_type")
+        .in("employee_id", employeeIds)
+        .or(`education_type.eq.기타,and(work_date.gte.${minimumWorkDate},work_date.lte.${maximumWorkDate})`)
+        .order("employee_id").order("work_date").order("id").range(from, to));
+    })(),
+  ]);
+
+  if (employeesResult.error) throw new Error(employeesResult.error.message);
+  return {
+    employees: (employeesResult.data ?? []) as EmployeeRow[],
+    missingCounts: getMissingEducationCounts(jobs, resourceRows, completionRows),
+  };
+}
+
+function attendanceReminderPayload(employeeName: string, missingCount: number) {
+  return {
+    title: "안전교육 이수 독려 알림",
+    ...notificationBranding,
+    body: `${employeeName} 님 ${missingCount}건의 교육을 이수해주세요.`,
+    data: { url: educationReminderUrl },
+  };
+}
+
 /** Process attendance reminders whose configured waiting period has passed. */
 export async function processDueEducationReminderJobs(): Promise<EducationReminderResult> {
 
@@ -358,48 +364,13 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
   };
   if (jobs.length === 0) return emptyResult;
 
-  const employeeIds = [...new Set(jobs.map((job) => job.employee_id))];
-  let employees: EmployeeRow[];
-  let resources: EducationResourceSnapshot[];
-  let completions: EducationCompletionSnapshot[];
-  try {
-    const [employeesResult, resourceRows, completionRows] = await Promise.all([
-      supabase.from("employees").select("id, name, is_retired").in("id", employeeIds),
-      readAllEducationRows<EducationResourceSnapshot>((from, to) => supabase
-        .from("education_resources")
-        .select("id,title,created_at,education_type,startdate,enddate")
-        .order("title").order("id").range(from, to)),
-      (async () => {
-        const relevantTypes = ["일일", "월간", "분기", "반기"] as const;
-        const minimumWorkDate = jobs.reduce((minimum, job) => {
-          return relevantTypes.reduce((dateMinimum, type) => {
-            const periodStart = educationPeriodStart(educationTypeByKoreanName[type], job.work_date);
-            return periodStart < dateMinimum ? periodStart : dateMinimum;
-          }, minimum);
-        }, jobs[0].work_date);
-        const maximumWorkDate = jobs.reduce((maximum, job) => job.work_date > maximum ? job.work_date : maximum, jobs[0].work_date);
-
-        return readAllEducationRows<EducationCompletionSnapshot>((from, to) => supabase
-          .from("education_completions")
-          .select("id,employee_id,title,work_date,education_type")
-          .in("employee_id", employeeIds)
-          .or(`education_type.eq.기타,and(work_date.gte.${minimumWorkDate},work_date.lte.${maximumWorkDate})`)
-          .order("employee_id").order("work_date").order("id").range(from, to));
-      })(),
-    ]);
-
-    if (employeesResult.error) throw new Error(employeesResult.error.message);
-    employees = (employeesResult.data ?? []) as EmployeeRow[];
-    resources = resourceRows;
-    completions = completionRows;
-  } catch (lookupError) {
-    const reason = lookupError instanceof Error ? lookupError.message : "교육이수 자료 조회에 실패했습니다.";
+  const { employees, missingCounts } = await loadEducationReminderTargets(supabase, jobs).catch(async (error) => {
+    const reason = error instanceof Error ? error.message : "교육이수 자료 조회에 실패했습니다.";
     await Promise.allSettled(jobs.map((job) => retryReminderJob(supabase, job, reason)));
     throw new Error(reason);
-  }
+  });
 
   const employeesById = new Map(employees.map((employee) => [employee.id, employee]));
-  const missingCounts = getMissingEducationCounts(jobs, resources, completions);
   const targetJobs = jobs.filter((job) => {
     const employee = employeesById.get(job.employee_id);
     return Boolean(employee && !employee.is_retired && (missingCounts.get(job.work_record_id) ?? 0) > 0);
@@ -463,12 +434,7 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
       return;
     }
 
-    const payload = {
-      title: "안전교육 이수 독려 알림",
-      ...notificationBranding,
-      body: `${employee.name} 님 ${missingCount}건의 교육을 이수해주세요.`,
-      data: { url: educationReminderUrl },
-    };
+    const payload = attendanceReminderPayload(employee.name, missingCount);
 
     let succeeded = false;
     let lastErrorReason = "";

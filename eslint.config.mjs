@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     "public/sw.js",
     "supabase/functions/**",
+    // 별도 React Native 프로젝트. 자체 설정으로 검사한다.
+    "mobile/**",
     "docs/.vitepress/**",
     "public/docs/**",
     "tmp/**",

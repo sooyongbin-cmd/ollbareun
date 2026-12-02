@@ -1,3 +1,4 @@
+import { sendWorkerEducationApns } from "./worker-apns";
 import { listEducationCompletions, readAllEducationRows } from "./education-completions";
 import { educationPeriodStart, isEducationResourceForDate, type EducationType } from "./education-periods";
 import webpush from "web-push";
@@ -116,7 +117,6 @@ function getErrorReason(error: unknown) {
 export async function sendEducationReminderNotifications(
   input: SendEducationReminderNotificationsInput = {},
 ): Promise<EducationReminderResult> {
-  configureWebPush();
 
   const supabase = getSupabaseAdmin();
   const hasEmployeeFilter = Array.isArray(input.employeeIds);
@@ -209,16 +209,7 @@ export async function sendEducationReminderNotifications(
 
       for (const sub of employeeSubs) {
         try {
-          await webpush.sendNotification(
-            {
-              endpoint: sub.endpoint,
-              keys: {
-                p256dh: sub.p256dh,
-                auth: sub.auth,
-              },
-            },
-            payload,
-          );
+          await sendEducationPush(sub, payload);
           successCount++;
           employeeNotified = true;
         } catch (error) {
@@ -346,7 +337,6 @@ async function retryReminderJob(
 
 /** Process attendance reminders whose configured waiting period has passed. */
 export async function processDueEducationReminderJobs(): Promise<EducationReminderResult> {
-  configureWebPush();
 
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase.rpc("claim_due_education_reminder_jobs", {
@@ -528,6 +518,10 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
 }
 
 function sendEducationPush(subscription: PushSubscriptionRow, payload: string) {
+  if (subscription.endpoint.startsWith("apns:")) {
+    return sendWorkerEducationApns(subscription.endpoint);
+  }
+  configureWebPush();
   return webpush.sendNotification({
     endpoint: subscription.endpoint,
     keys: { p256dh: subscription.p256dh, auth: subscription.auth },
@@ -542,7 +536,6 @@ type MonthEndReminderJob = {
 };
 
 export async function processMonthEndEducationReminders() {
-  configureWebPush();
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase.rpc("claim_month_end_education_reminder_jobs");
   if (error) throw new Error(error.message);

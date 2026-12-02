@@ -1,7 +1,10 @@
 import webpush from "web-push";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { sendWorkerEducationApns } from "./worker-apns";
 import { sendEducationReminderNotifications } from "./education-reminder-notifications";
+
+vi.mock("./worker-apns", () => ({ sendWorkerEducationApns: vi.fn() }));
 
 vi.mock("web-push", () => ({
   default: {
@@ -21,8 +24,10 @@ function createSelectResult(data: unknown[]) {
 }
 
 describe("sendEducationReminderNotifications", () => {
+  let endpoint: string;
   beforeEach(() => {
     vi.clearAllMocks();
+    endpoint = "https://push.example.test/employee-1";
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = "public-key";
     process.env.VAPID_PRIVATE_KEY = "private-key";
 
@@ -51,7 +56,7 @@ describe("sendEducationReminderNotifications", () => {
               data: [
                 {
                   employee_id: "employee-1",
-                  endpoint: "https://push.example.test/employee-1",
+                  endpoint,
                   p256dh: "p256dh-key",
                   auth: "auth-secret",
                 },
@@ -83,6 +88,20 @@ describe("sendEducationReminderNotifications", () => {
     const payload = JSON.parse(vi.mocked(webpush.sendNotification).mock.calls[0][1] as string);
     expect(payload.data.url).toBe("/guard/main/safety");
     expect(payload.title).toContain("안전교육");
+  });
+
+  it("sends iOS reminders via APNs without requiring Web Push credentials", async () => {
+    endpoint = `apns:production:${"ab".repeat(32)}`;
+    vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", undefined);
+    vi.stubEnv("VAPID_PRIVATE_KEY", undefined);
+    try {
+      const result = await sendEducationReminderNotifications();
+      expect(result.notifiedEmployeeIds).toEqual(["employee-1"]);
+      expect(sendWorkerEducationApns).toHaveBeenCalledWith(endpoint);
+      expect(webpush.sendNotification).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("limits reminder targets when employeeIds are provided", async () => {

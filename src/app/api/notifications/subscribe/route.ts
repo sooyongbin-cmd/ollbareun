@@ -1,9 +1,10 @@
+import { getWorkerApnsEndpoint } from "@/lib/worker-apns";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { guardAuthErrorStatus, requireGuardEmployee } from "@/lib/guard-auth-session";
 
 export async function POST(request: Request) {
   try {
-    const { employeeId, subscription } = await request.json();
+    const { employeeId, subscription, apns } = await request.json();
 
     if (!employeeId) {
       return Response.json({ error: "employeeId가 필요합니다." }, { status: 400 });
@@ -11,9 +12,28 @@ export async function POST(request: Request) {
 
     const employee = await requireGuardEmployee(request, employeeId);
 
+    const apnsEndpoint = getWorkerApnsEndpoint(apns?.token, apns?.environment);
+    if (apns !== undefined && !apnsEndpoint) {
+      return Response.json({ error: "유효한 APNs 기기 토큰이 필요합니다." }, { status: 400 });
+    }
+
+    if (apnsEndpoint) {
+      const { error } = await getSupabaseAdmin().rpc("register_worker_apns_subscription", {
+        p_employee_id: employee.id,
+        p_endpoint: apnsEndpoint,
+      });
+      if (error) {
+        console.error("Database error registering worker APNs subscription:", error.code);
+        return Response.json({ error: "알림 기기를 저장하지 못했습니다." }, { status: 500 });
+      }
+      return Response.json({ success: true });
+    }
+
     if (
       !subscription ||
+      typeof subscription.endpoint !== "string" ||
       !subscription.endpoint ||
+      subscription.endpoint.startsWith("apns:") ||
       !subscription.keys ||
       !subscription.keys.p256dh ||
       !subscription.keys.auth

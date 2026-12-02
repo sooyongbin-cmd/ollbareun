@@ -89,4 +89,21 @@ describe("POST /api/notifications/subscribe", () => {
       })
     );
   });
+
+  it("associates an APNs token with the authenticated employee using the registration RPC", async () => {
+    const rpc = vi.fn().mockResolvedValue({ error: null });
+    vi.mocked(getSupabaseAdmin).mockReturnValue({ rpc } as never);
+    const token = "ab".repeat(32);
+    const response = await POST(new Request("http://localhost/api/notifications/subscribe", {
+      method: "POST",
+      body: JSON.stringify({ employeeId: "emp-1", apns: { token, environment: "production" } }),
+    }));
+
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith("register_worker_apns_subscription", {
+      p_employee_id: "emp-1",
+      p_endpoint: `apns:production:${token}`,
+    });
+  });
+
 });

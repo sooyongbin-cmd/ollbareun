@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { getWorkerIOSPlugin } from "@/lib/worker-ios";
 import AlertModal from "@/components/modals/alert-modal";
 import { readStoredGuardSession } from "../guard-session-storage";
 import { getAppPushRegistration, registerAppPushWorker } from "@/lib/app-push-registration";
@@ -178,7 +179,7 @@ export default function GuardPushRegister() {
   }, [queuePendingNotifications]);
 
   useEffect(() => {
-    if (pathname !== "/guard/main") return;
+    if (pathname !== "/guard/main" || getWorkerIOSPlugin()) return;
 
     const checkIfVisible = () => {
       if (document.visibilityState === "visible") {
@@ -203,7 +204,68 @@ export default function GuardPushRegister() {
     setShowPushErrorModal(true);
   }, []);
 
+  const registerNativePush = useCallback(async (requestPermission: boolean) => {
+    const plugin = getWorkerIOSPlugin();
+    const { employeeId } = readStoredGuardSessionInfo();
+    if (!plugin || !employeeId) return;
+
+    try {
+      const { status } = await plugin.notificationPermission();
+      if (status === "denied") {
+        setNeedsPermission(true);
+        if (requestPermission) {
+          showPushError("알림 권한 차단됨", "아이폰 설정에서 올바름 근무자의 알림을 허용해 주세요.");
+        }
+        return;
+      }
+      if (status === "prompt" && !requestPermission) {
+        setNeedsPermission(true);
+        return;
+      }
+
+      const apns = await plugin.registerNotifications();
+      if (readStoredGuardSessionInfo().employeeId !== employeeId) return;
+      const response = await fetch("/api/notifications/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ employeeId, apns }),
+      });
+      if (!response.ok) throw new Error("서버에 알림 기기를 등록하지 못했습니다.");
+      setNeedsPermission(false);
+    } catch (error) {
+      setNeedsPermission(true);
+      if (requestPermission) {
+        showPushError("알림 연결 실패", error instanceof Error ? error.message : "알림 켜기를 다시 눌러 주세요.");
+      }
+    }
+  }, [showPushError]);
+
+  useEffect(() => {
+    const plugin = getWorkerIOSPlugin();
+    if (!plugin) return;
+
+    let active = true;
+    const openEducation = async () => {
+      if (!readStoredGuardSessionInfo().employeeId) return;
+      const { opened } = await plugin.consumeEducationTap();
+      if (active && opened) router.push("/guard/main/safety");
+    };
+    const checkTap = () => {
+      void openEducation().catch(() => undefined);
+    };
+    const listener = Promise.resolve(plugin.addListener("educationTap", checkTap));
+    listener.then(checkTap).catch(() => undefined);
+    return () => {
+      active = false;
+      void listener.then((handle) => handle.remove()).catch(() => undefined);
+    };
+  }, [router]);
+
   const registerPush = useCallback(async () => {
+    if (getWorkerIOSPlugin()) {
+      await registerNativePush(false);
+      return;
+    }
     const sessionInfo = readStoredGuardSessionInfo();
 
     // 1. Check support
@@ -333,11 +395,15 @@ export default function GuardPushRegister() {
       );
       console.error("Failed to subscribe to push notification:", err);
     }
-  }, [showPushError]);
+  }, [registerNativePush, showPushError]);
 
   async function enableNotifications() {
     setRequestingPermission(true);
     try {
+      if (getWorkerIOSPlugin()) {
+        await registerNativePush(true);
+        return;
+      }
       const permission = await Notification.requestPermission();
       if (permission === "granted") {
         await registerPush();
@@ -363,7 +429,7 @@ export default function GuardPushRegister() {
 
   // Listen to in-app messages broadcasted by the Service Worker when app is in the foreground
   useEffect(() => {
-    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    if (typeof window === "undefined" || getWorkerIOSPlugin() || !("serviceWorker" in navigator)) return;
 
     const handleServiceWorkerMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === "PUSH_NOTIFICATION_RECEIVED") {

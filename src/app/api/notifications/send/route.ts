@@ -51,6 +51,7 @@ export async function POST(request: Request) {
     const subscriptionMap = new Map<string, typeof subscriptions>();
     if (subscriptions) {
       for (const sub of subscriptions) {
+        if (sub.endpoint.startsWith("apns:")) continue;
         const list = subscriptionMap.get(sub.employee_id) || [];
         list.push(sub);
         subscriptionMap.set(sub.employee_id, list);

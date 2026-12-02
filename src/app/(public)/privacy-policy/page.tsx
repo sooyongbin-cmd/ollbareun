@@ -66,7 +66,7 @@ export default function PrivacyPolicyPage() {
             <ol>
               <li>정보주체는 회사에 대해 언제든지 개인정보 열람·정정·삭제·처리정지 요구 등의 권리를 행사할 수 있습니다.</li>
               <li>제1항에 따른 권리 행사는 회사에 대해 서면, 전자우편, 모사전송(FAX) 등을 통하여 하실 수 있으며 회사는 이에 대해 지체없이 조치하겠습니다.</li>
-              <li>앱 계정 및 개인정보의 열람·정정·삭제·처리정지 요청은 담당자 빈수용에게 <a href="mailto:cyberbin@naver.com">cyberbin@naver.com</a>으로 접수할 수 있습니다. 관리자는 본인 여부와 요청 범위를 확인한 후 처리 결과 및 보관이 필요한 기록의 사유·기간을 안내합니다.</li>
+              <li>앱 계정 및 개인정보의 열람·정정·삭제·처리정지 요청은 담당자 윤지욱에게 <a href="mailto:olbareum@naver.com">olbareum@naver.com</a>으로 접수할 수 있습니다. 관리자는 본인 여부와 요청 범위를 확인한 후 처리 결과 및 보관이 필요한 기록의 사유·기간을 안내합니다.</li>
             </ol>
             <p>요청 시 비밀번호, 인증키, 주민등록번호 등 불필요한 민감정보를 이메일에 보내지 마세요. 로그아웃이나 앱 삭제만으로 서버의 계정과 업무 기록이 삭제되지는 않습니다.</p>
           </section>
@@ -104,8 +104,8 @@ export default function PrivacyPolicyPage() {
             <div className={styles.officer}>
               <h3>개인정보 보호책임자</h3>
               <ul>
-                <li>성명: 빈수용</li>
-                <li>앱 지원 및 개인정보 문의: <a href="mailto:cyberbin@naver.com">cyberbin@naver.com</a></li>
+                <li>성명: 윤지욱</li>
+                <li>앱 지원 및 개인정보 문의: <a href="mailto:olbareum@naver.com">olbareum@naver.com</a></li>
               </ul>
             </div>
           </section>

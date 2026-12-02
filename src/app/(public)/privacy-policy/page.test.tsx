@@ -9,9 +9,11 @@ describe("worker privacy policy", () => {
     const { container } = render(<PrivacyPolicyPage />);
     expect(screen.getByRole("heading", { level: 1, name: "개인정보처리방침" })).toBeInTheDocument();
     expect(container.querySelector('time[datetime="2026-09-24"]')).toHaveTextContent("2026년 9월 24일");
-    expect(screen.getByText("성명: 빈수용")).toBeInTheDocument();
-    for (const contact of screen.getAllByRole("link", { name: "cyberbin@naver.com" })) {
-      expect(contact).toHaveAttribute("href", "mailto:cyberbin@naver.com");
+    expect(screen.getByText("성명: 윤지욱")).toBeInTheDocument();
+    const contacts = screen.getAllByRole("link", { name: "olbareum@naver.com" });
+    expect(contacts).toHaveLength(2);
+    for (const contact of contacts) {
+      expect(contact).toHaveAttribute("href", "mailto:olbareum@naver.com");
     }
     expect(screen.getByText(/근무자 계정의 등록과 삭제는 관리자가/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "근무자 앱으로 돌아가기" })).toHaveAttribute("href", "/guard");

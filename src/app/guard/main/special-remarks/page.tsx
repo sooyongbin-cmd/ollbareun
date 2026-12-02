@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { getWorkerIOSPlugin } from "@/lib/worker-ios";
 import { CameraIcon, CheckIcon, MicIcon, SendIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -21,7 +22,7 @@ type GuardSession = {
 
 type SpeechRecognitionConstructor = new () => SpeechRecognition;
 
-type SpeechRecognition = EventTarget & {
+type SpeechRecognition = {
   lang: string;
   interimResults: boolean;
   continuous: boolean;
@@ -40,7 +41,66 @@ type SpeechRecognitionEvent = {
 
 type SpeechRecognitionErrorEvent = {
   error?: string;
+  message?: string;
 };
+
+function createNativeSpeechRecognition(plugin: NonNullable<ReturnType<typeof getWorkerIOSPlugin>>): SpeechRecognition | null {
+  const startSpeechRecognition = plugin.startSpeechRecognition?.bind(plugin);
+  const stopSpeechRecognition = plugin.stopSpeechRecognition?.bind(plugin);
+  if (!startSpeechRecognition || !stopSpeechRecognition) return null;
+
+  let active: { id: string; stopped: boolean } | null = null;
+  const recognition: SpeechRecognition = {
+    lang: "ko-KR",
+    interimResults: true,
+    continuous: false,
+    onresult: null,
+    onerror: null,
+    onend: null,
+    start() {
+      const session = { id: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, stopped: false };
+      active = session;
+
+      function showTranscript(transcript: string) {
+        if (active === session && transcript.trim()) {
+          recognition.onresult?.({ results: [[{ transcript }]] });
+        }
+      }
+
+      const recognize = async () => {
+        let listener: { remove(): Promise<void> } | undefined;
+        try {
+          listener = await plugin.addListener("speechResult", (result) => {
+            if (result.sessionId === session.id) showTranscript(result.transcript);
+          });
+          if (session.stopped || active !== session) return;
+          const result = await startSpeechRecognition({ sessionId: session.id });
+          showTranscript(result.transcript);
+        } catch (error) {
+          if (active === session && !session.stopped) {
+            const message = error && typeof error === "object" && "message" in error && typeof error.message === "string"
+              ? error.message : undefined;
+            recognition.onerror?.({ error: "service-not-allowed", message });
+          }
+        } finally {
+          if (listener) void listener.remove().catch(() => {});
+          if (active === session) {
+            active = null;
+            recognition.onend?.();
+          }
+        }
+      };
+
+      void recognize();
+    },
+    stop() {
+      if (!active || active.stopped) return;
+      active.stopped = true;
+      void stopSpeechRecognition({ sessionId: active.id }).catch(() => {});
+    },
+  };
+  return recognition;
+}
 
 type CapturedPhoto = {
   id: string;
@@ -231,12 +291,6 @@ export default function GuardSpecialRemarksPage() {
   }, []);
 
   function handleSpeech() {
-    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-    if (!Recognition) {
-      setError("이 브라우저는 음성 입력을 지원하지 않습니다. 텍스트를 직접 입력해주세요.");
-      return;
-    }
-
     if (listening) {
       speechStopRequestedRef.current = true;
       if (speechRestartTimerRef.current !== null) {
@@ -249,9 +303,18 @@ export default function GuardSpecialRemarksPage() {
       return;
     }
 
+    const plugin = getWorkerIOSPlugin();
+    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    const recognition = plugin ? createNativeSpeechRecognition(plugin) : Recognition ? new Recognition() : null;
+    if (!recognition) {
+      setError(plugin
+        ? "음성 입력을 사용하려면 올바름 근무자 iPhone 앱을 최신 버전으로 업데이트해 주세요."
+        : "이 브라우저는 음성 입력을 지원하지 않습니다. 텍스트를 직접 입력해주세요.");
+      return;
+    }
+
     speechStopRequestedRef.current = false;
 
-    const recognition = new Recognition();
     recognition.lang = "ko-KR";
     recognition.interimResults = true;
     recognition.continuous = continuousSpeechEnabled;
@@ -272,7 +335,7 @@ export default function GuardSpecialRemarksPage() {
         speechStopRequestedRef.current = true;
         setListening(false);
       }
-      setError("음성을 인식하지 못했습니다. 다시 시도해주세요.");
+      setError(plugin && event.message ? event.message : "음성을 인식하지 못했습니다. 다시 시도해주세요.");
     };
     recognition.onend = () => {
       if (recognitionRef.current !== recognition) return;

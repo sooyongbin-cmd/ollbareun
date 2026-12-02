@@ -128,6 +128,34 @@ describe("guard special remarks page", () => {
     expect(screen.queryByText(/푸시 전송 성공/)).not.toBeInTheDocument();
   });
 
+  it("uses the iOS bridge and appends the recognized Korean text", async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const startSpeechRecognition = vi.fn().mockResolvedValue({ transcript: "로비 유리 파손" });
+    vi.stubGlobal("Capacitor", {
+      getPlatform: () => "ios",
+      Plugins: { OlbareumWorker: {
+        addListener: vi.fn().mockResolvedValue({ remove }),
+        startSpeechRecognition,
+        stopSpeechRecognition: vi.fn().mockResolvedValue(undefined),
+      } },
+    });
+
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ sites: [], enabled: false })));
+      render(<GuardSpecialRemarksPage />);
+      const content = screen.getByLabelText("특이사항 내용");
+      await user.type(content, "1층");
+      await user.click(screen.getByRole("button", { name: "음성 입력" }));
+
+      await waitFor(() => expect(content).toHaveValue("1층\n로비 유리 파손"));
+      expect(startSpeechRecognition).toHaveBeenCalledWith({ sessionId: expect.any(String) });
+      expect(remove).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("uses continuous speech recognition when special_001 is enabled", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async () => Response.json({ enabled: true }));

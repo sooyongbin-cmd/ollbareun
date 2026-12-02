@@ -44,7 +44,7 @@ function connection(host: string) {
   return session;
 }
 
-export async function sendWorkerEducationApns(endpoint: string) {
+export async function sendWorkerEducationApns(endpoint: string, alert: { title: string; body: string }) {
   const destination = endpointPattern.exec(endpoint);
   if (!destination) throw new Error("APNs 기기 토큰이 올바르지 않습니다.");
 
@@ -80,7 +80,7 @@ export async function sendWorkerEducationApns(endpoint: string) {
     request.setTimeout(8000, () => request.destroy(new Error("APNs 응답 시간이 초과되었습니다.")));
     request.end(JSON.stringify({
       aps: {
-        alert: { title: "안전교육 이수 독려 알림", body: "안전교육 화면에서 미이수 교육을 확인해 주세요." },
+        alert: { title: alert.title, body: alert.body },
         sound: "default",
       },
       educationReminder: true,

@@ -145,6 +145,36 @@ describe("GuardPushRegister", () => {
     expect(screen.queryByRole("button", { name: "알림 켜기" })).not.toBeInTheDocument();
   });
 
+  it.each(["launch", "notificationTap"])("opens safety education from an iOS %s", async (source) => {
+    writeGuardSession();
+    const consumeEducationTap = vi.fn().mockResolvedValue({ opened: source === "launch" });
+    let handleTap: () => void = () => {};
+    vi.stubGlobal("Capacitor", {
+      getPlatform: () => "ios",
+      Plugins: {
+        OlbareumWorker: {
+          notificationPermission: vi.fn().mockResolvedValue({ status: "denied" }),
+          consumeEducationTap,
+          addListener: vi.fn((event, handler: () => void) => {
+            expect(event).toBe("educationTap");
+            handleTap = handler;
+            return { remove: vi.fn() };
+          }),
+        },
+      },
+    });
+
+    await runPushRegistration();
+    if (source === "notificationTap") {
+      expect(push).not.toHaveBeenCalled();
+      consumeEducationTap.mockResolvedValueOnce({ opened: true });
+      await act(async () => handleTap());
+    }
+
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith("/guard/main/safety");
+  });
+
   it("saves a newly created browser subscription when no cache exists", async () => {
     writeGuardSession("employee-1");
     const createdSubscription = createSubscription("https://push.example.test/new-endpoint");

@@ -243,7 +243,7 @@ export default function GuardPushRegister() {
 
     let active = true;
     const openEducation = async () => {
-      if (!readStoredGuardSessionInfo().employeeId) return;
+      if (!active || !readStoredGuardSessionInfo().employeeId) return;
       const { opened } = await plugin.consumeEducationTap();
       if (active && opened) router.push("/guard/main/safety");
     };
@@ -252,8 +252,10 @@ export default function GuardPushRegister() {
     };
     const listener = Promise.resolve(plugin.addListener("educationTap", checkTap));
     listener.then(checkTap).catch(() => undefined);
+    window.addEventListener("focus", checkTap);
     return () => {
       active = false;
+      window.removeEventListener("focus", checkTap);
       void listener.then((handle) => handle.remove()).catch(() => undefined);
     };
   }, [router]);

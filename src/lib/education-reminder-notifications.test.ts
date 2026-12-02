@@ -97,7 +97,11 @@ describe("sendEducationReminderNotifications", () => {
     try {
       const result = await sendEducationReminderNotifications();
       expect(result.notifiedEmployeeIds).toEqual(["employee-1"]);
-      expect(sendWorkerEducationApns).toHaveBeenCalledWith(endpoint);
+      expect(sendWorkerEducationApns).toHaveBeenCalledWith(endpoint, expect.objectContaining({
+        title: "안전교육 이수 독려 알림",
+        body: "홍길동 님 1건의 교육을 이수해주세요.",
+        data: { url: "/guard/main/safety" },
+      }));
       expect(webpush.sendNotification).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();

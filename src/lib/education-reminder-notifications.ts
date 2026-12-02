@@ -195,14 +195,14 @@ export async function sendEducationReminderNotifications(
         return;
       }
 
-      const payload = JSON.stringify({
+      const payload = {
         title: "안전교육 이수 독려 알림",
         ...notificationBranding,
         body: `${target.employeeName} 님 ${target.uncompletedCount}건의 교육을 이수해주세요.`,
         data: {
           url: educationReminderUrl,
         },
-      });
+      };
 
       let employeeNotified = false;
       let lastErrorReason = "";
@@ -463,12 +463,12 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
       return;
     }
 
-    const payload = JSON.stringify({
+    const payload = {
       title: "안전교육 이수 독려 알림",
       ...notificationBranding,
       body: `${employee.name} 님 ${missingCount}건의 교육을 이수해주세요.`,
       data: { url: educationReminderUrl },
-    });
+    };
 
     let succeeded = false;
     let lastErrorReason = "";
@@ -517,15 +517,18 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
   return result;
 }
 
-function sendEducationPush(subscription: PushSubscriptionRow, payload: string) {
+function sendEducationPush(
+  subscription: PushSubscriptionRow,
+  payload: { title: string; body: string; data: { url: string } },
+) {
   if (subscription.endpoint.startsWith("apns:")) {
-    return sendWorkerEducationApns(subscription.endpoint);
+    return sendWorkerEducationApns(subscription.endpoint, payload);
   }
   configureWebPush();
   return webpush.sendNotification({
     endpoint: subscription.endpoint,
     keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-  }, payload);
+  }, JSON.stringify(payload));
 }
 
 type MonthEndReminderJob = {
@@ -552,12 +555,12 @@ export async function processMonthEndEducationReminders() {
         .select("employee_id, endpoint, p256dh, auth")
         .eq("employee_id", job.employee_id);
 
-      const payload = JSON.stringify({
+      const payload = {
         title: "[월말알림] 안전교육 이수 독려 알림",
         ...notificationBranding,
         body: `이번 달 마감되는 안전교육 중 미이수 교육이 ${job.missing_count}건 있습니다. 안전교육 화면에서 확인해 주세요.`,
         data: { url: educationReminderUrl },
-      });
+      };
 
       const expiredEndpoints: string[] = [];
       const pushes = await Promise.allSettled(

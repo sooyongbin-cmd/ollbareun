@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { getWorkerIOSPlugin } from "@/lib/worker-ios";
 import AlertModal from "@/components/modals/alert-modal";
+import { isAndroidWorkerTwa } from "../in-app-browser";
 import { readStoredGuardSession } from "../guard-session-storage";
 import { getAppPushRegistration, registerAppPushWorker } from "@/lib/app-push-registration";
 
@@ -110,6 +111,7 @@ export default function GuardPushRegister() {
   const [pushErrorBody, setPushErrorBody] = useState("");
   const [needsPermission, setNeedsPermission] = useState(false);
   const [requestingPermission, setRequestingPermission] = useState(false);
+  const androidPermissionRequestedRef = useRef(false);
   const nativeRegistrationEmployeeRef = useRef<string | null>(null);
   const notificationQueueRef = useRef<Notification[]>([]);
   const activeNotificationRef = useRef<Notification | null>(null);
@@ -260,7 +262,7 @@ export default function GuardPushRegister() {
     };
   }, [router]);
 
-  const registerPush = useCallback(async () => {
+  const registerPush = useCallback(async (requestAndroidPermission = false) => {
     if (getWorkerIOSPlugin()) return;
     const sessionInfo = readStoredGuardSessionInfo();
 
@@ -277,9 +279,22 @@ export default function GuardPushRegister() {
       console.log("No active guard employee session. Skipping push subscription.");
       return;
     }
-    setNeedsPermission(Notification.permission === "default");
-    if (Notification.permission === "default") return;
-    if (Notification.permission === "denied") {
+    const isAndroidApp = isAndroidWorkerTwa();
+    let permission = Notification.permission;
+    setNeedsPermission(permission === "default" && !isAndroidApp);
+
+    if (permission === "default" && requestAndroidPermission && !androidPermissionRequestedRef.current) {
+      androidPermissionRequestedRef.current = true;
+      try {
+        permission = await Notification.requestPermission();
+      } catch (error) {
+        console.error("Failed to request Android notification permission:", error);
+        return;
+      }
+      if (permission !== "granted" || readStoredGuardSessionInfo().employeeId !== employeeId) return;
+    }
+    if (permission === "default") return;
+    if (permission === "denied") {
       showPushError("알림 권한 차단됨", "설정에서 올바름 근무자의 알림을 허용해 주세요.");
       return;
     }
@@ -411,13 +426,16 @@ export default function GuardPushRegister() {
   }
 
   useEffect(() => {
-    // Wait a bit for the page to settle before checking the session
-    const timer = setTimeout(() => {
-      registerPush();
-    }, 1500);
-
-    return () => clearTimeout(timer);
+    if (getWorkerIOSPlugin() || isAndroidWorkerTwa()) return;
+    const timer = window.setTimeout(() => void registerPush(), 1500);
+    return () => window.clearTimeout(timer);
   }, [registerPush]);
+
+  useEffect(() => {
+    if (pathname !== "/guard/main" || !isAndroidWorkerTwa()) return;
+    const timer = window.setTimeout(() => void registerPush(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [pathname, registerPush]);
 
   // Listen to in-app messages broadcasted by the Service Worker when app is in the foreground
   useEffect(() => {

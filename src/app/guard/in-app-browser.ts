@@ -8,11 +8,16 @@ import {
 
 export { isInAppBrowserUserAgent, isCurrentInAppBrowser };
 
+export function isAndroidWorkerTwa() {
+  // These referrers identify the Android launch surface.
+  return typeof document !== "undefined" && (
+    document.referrer === "android-app://com.olbareum.worker"
+    || document.referrer === "android-app://guard.ollbareun.vercel.app"
+  );
+}
+
 export function isStandaloneGuardApp() {
-  // TWA referrer identifies the launch surface, never an authentication decision.
-  const isWorkerTwa = typeof document !== "undefined"
-    && document.referrer === "android-app://com.olbareum.worker";
-  return isStandaloneApp() || isWorkerTwa || Boolean(getWorkerIOSPlugin());
+  return isStandaloneApp() || isAndroidWorkerTwa() || Boolean(getWorkerIOSPlugin());
 }
 
 export async function openGuardInDefaultBrowser() {

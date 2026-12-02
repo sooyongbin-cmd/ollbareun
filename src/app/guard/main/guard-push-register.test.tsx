@@ -118,6 +118,25 @@ describe("GuardPushRegister", () => {
     }
   });
 
+  it("automatically requests Android app permission at home and registers Web Push", async () => {
+    writeGuardSession();
+    vi.spyOn(document, "referrer", "get").mockReturnValue("android-app://com.olbareum.worker");
+    const requestPermission = vi.fn().mockResolvedValue("granted");
+    vi.stubGlobal("Notification", { permission: "default", requestPermission });
+    getSubscriptionMock.mockResolvedValue(null);
+    subscribeMock.mockResolvedValue(createSubscription("https://push.example.test/android"));
+
+    try {
+      await runPushRegistration();
+
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith("/api/notifications/subscribe", expect.objectContaining({ method: "POST" }));
+      expect(screen.queryByRole("button", { name: "알림 켜기" })).not.toBeInTheDocument();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("automatically requests iOS permission and registers the APNs token from home", async () => {
     writeGuardSession();
     const apns = { token: "ab".repeat(32), environment: "production" };

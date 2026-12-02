@@ -47,6 +47,7 @@ interface GuardInspectionNfcScreenProps {
 }
 
 const TODAY_INSPECTION_LOGS_LIMIT = 100;
+const nfcScanPrompt = "NFC 태그를 가까이 대세요.";
 
 function decodeRecordText(record: NdefRecordLike) {
   const data = record.data;
@@ -254,15 +255,17 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
     return () => controller.abort();
   }, [employeeId, worksiteId, listKey]);
   const [nfcPayload, setNfcPayload] = useState<InspectionQrPayload | null>(null);
-  const [status, setStatus] = useState("NFC 태그를 가까이 대세요.");
+  const [status, setStatus] = useState(nfcScanPrompt);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [workScanOpen, setWorkScanOpen] = useState(false);
   const [alertMessage, setAlertMessage] = useState("");
   const [showAppRequired, setShowAppRequired] = useState(false);
   const [nativeScanning, setNativeScanning] = useState(false);
+  const [nativeScanAttempt, setNativeScanAttempt] = useState(0);
   const [isAppContext, setIsAppContext] = useState<boolean | null>(null);
   const nativeNfc = isAppContext ? getWorkerIOSPlugin() : undefined;
+  const canScanNative = Boolean(nativeNfc && employeeId && worksiteId);
   const [resumeScanAfterUrl, setResumeScanAfterUrl] = useState(false);
   const pendingUrlScanRef = useRef(false);
   const handledPayloadRef = useRef("");
@@ -372,7 +375,39 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
       return () => { cancelled = true; };
     }
 
-    if (nativeNfc) return;
+    if (nativeNfc) {
+      if (!canScanNative) return;
+      let cancelled = false;
+
+      async function scan() {
+        if (cancelled || !nativeNfc) return;
+        setNativeScanning(true);
+        setStatus(nfcScanPrompt);
+        setError("");
+        try {
+          const result = await nativeNfc.scanTag();
+          if (cancelled) return;
+
+          setNativeScanning(false);
+          if (result.cancelled) {
+            setStatus("NFC 읽기가 취소되었습니다. 점검 화면을 다시 열어 주세요.");
+            return;
+          }
+          const source = extractSourceFromReading({
+            message: { records: result.records.map((data) => ({ recordType: "text", data })) },
+          });
+          if (!source) throw new Error("NFC 태그 내용을 읽을 수 없습니다.");
+          await saveInspectionSource(source);
+        } catch (scanError) {
+          if (cancelled) return;
+          setNativeScanning(false);
+          setError(scanError instanceof Error ? scanError.message : "NFC 태그를 읽지 못했습니다.");
+        }
+      }
+
+      queueMicrotask(() => void scan());
+      return () => { cancelled = true; };
+    }
 
     const nfcWindow = window as NfcWindow;
     if (!nfcWindow.NDEFReader) {
@@ -412,38 +447,12 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
         setStatus("NFC 태그 읽기를 시작하지 못했습니다.");
         setError(scanError instanceof Error ? scanError.message : "NFC 태그 읽기를 시작하지 못했습니다.");
       });
-  }, [isAppContext, nativeNfc, resumeScanAfterUrl, saveInspectionSource]);
-
-  async function scanNativeTag() {
-    if (!nativeNfc || !employeeId || nativeScanning || saving || workScanOpenRef.current) return;
-    setNativeScanning(true);
-    setError("");
-    try {
-      const result = await nativeNfc.scanTag();
-      if (result.cancelled) return;
-
-      const source = extractSourceFromReading({
-        message: { records: result.records.map((data) => ({ recordType: "text", data })) },
-      });
-      if (!source) throw new Error("NFC 태그 내용을 읽을 수 없습니다.");
-      await saveInspectionSource(source);
-    } catch (scanError) {
-      setError(scanError instanceof Error ? scanError.message : "NFC 태그를 읽지 못했습니다.");
-    } finally {
-      setNativeScanning(false);
-    }
-  }
-
-  const nativeScanButton = nativeNfc && (
-    <Button type="button" disabled={nativeScanning || saving || !employeeId || !worksiteId} onClick={scanNativeTag}>
-      {nativeScanning ? "NFC 태그 읽는 중…" : "NFC 태그 읽기"}
-    </Button>
-  );
+  }, [canScanNative, isAppContext, nativeNfc, nativeScanAttempt, resumeScanAfterUrl, saveInspectionSource]);
 
   function closeWorkScan() {
     setAlertMessage("");
     setError("");
-    setStatus("NFC 태그를 가까이 대세요.");
+    setStatus(nfcScanPrompt);
     handledPayloadRef.current = "";
     workScanOpenRef.current = false;
     setWorkScanOpen(false);
@@ -452,6 +461,8 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
       pendingUrlScanRef.current = false;
       clearInitialSourceFromUrl();
       setResumeScanAfterUrl(true);
+    } else if (nativeNfc) {
+      setNativeScanAttempt((attempt) => attempt + 1);
     }
   }
 
@@ -482,7 +493,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
 
           <div className={styles.description}>
             <p className={styles.descriptionText}>
-              {nativeNfc ? "NFC 태그 읽기를 누르고 아이폰을 점검 스티커에 가까이 대세요." : "미완료된 구역을 터치한 후 안내 팝업에 맞춰 NFC 스티커를 태깅하면 점검 기록을 저장합니다."}
+              {nativeNfc ? "아이폰 위쪽을 점검 스티커에 대면 점검 기록이 저장됩니다." : "미완료된 구역을 터치한 후 안내 팝업에 맞춰 NFC 스티커를 태깅하면 점검 기록을 저장합니다."}
             </p>
           </div>
 
@@ -495,13 +506,11 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
             </div>
             <div className={styles.worksiteNotice}>
               <p>✓ 휴대폰 케이스에 교통카드나 다른 카드가<br /> 있으면 인식이 안 될 수 있습니다.</p>
-              <p aria-live="polite" className={error ? styles.error : undefined} role={error ? "alert" : "status"}>
-                {workScanOpen ? "NFC 태그를 가까이 대세요." : error || status}
+              <p aria-live="polite" className={error ? styles.error : nativeScanning ? styles.nfcReading : undefined} role={error ? "alert" : "status"}>
+                {workScanOpen || nativeScanning ? nfcScanPrompt : error || status}
               </p>
             </div>
           </div>
-
-          {nativeScanButton}
 
           <div aria-label="NFC 체크포인트 목록" className={styles.checkpointList}>
             {!worksiteId || !employeeId ? <p className={styles.message}>배정된 근무지 정보가 없습니다.</p>
@@ -586,13 +595,17 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
       <div className="max-w-[37.5rem] mx-auto space-y-6">
         <header>
           <h1 className="text-[2.25rem] font-semibold leading-[1.1]">{title}</h1>
-          {nativeScanButton}
           <p className="mt-2 text-[1.125rem] text-muted-foreground">NFC 스티커를 태그하면 점검 기록을 저장합니다.</p>
         </header>
 
         <section className="bg-muted/40 rounded-xl p-[1.5rem] border border-border/50 space-y-5">
           <div className="rounded-[0.75rem] border border-border/50 bg-background p-4 space-y-2">
-            <p className="text-[0.875rem] font-semibold text-muted-foreground">{saving ? "저장 중..." : status}</p>
+            <p
+              role="status"
+              className={`text-[0.875rem] font-semibold text-muted-foreground ${nativeScanning ? styles.nfcReading : ""}`}
+            >
+              {saving ? "저장 중..." : status}
+            </p>
             {nfcPayload ? (
               <div className="grid gap-1 text-[0.9375rem]">
                 <span className="font-semibold">{nfcPayload.siteName}</span>

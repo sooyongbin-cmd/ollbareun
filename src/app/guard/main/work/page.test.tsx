@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import GuardNfcEntryPage from "../inspection-nfc/page";
+import styles from "../inspection-nfc/page.module.css";
 import GuardWorkPage from "./page";
 
 describe("guard work page", () => {
@@ -28,6 +29,26 @@ describe("guard work page", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ sites: [], logs: [] })));
     render(<GuardWorkPage />);
     expect(await screen.findByRole("heading", { name: "청소구역(NFC 태깅)" })).toBeInTheDocument();
+  });
+
+  it("starts iOS NFC on entry and stops the reading indicator when cancelled", async () => {
+    let finishScan: (result: { records: string[]; cancelled: boolean }) => void = () => {};
+    const scanTag = vi.fn(() => new Promise<{ records: string[]; cancelled: boolean }>((resolve) => {
+      finishScan = resolve;
+    }));
+    vi.stubGlobal("Capacitor", { getPlatform: () => "ios", Plugins: { OlbareumWorker: { scanTag } } });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ sites: [], logs: [] })));
+
+    render(<GuardWorkPage />);
+
+    await waitFor(() => expect(screen.getByText("NFC 태그를 가까이 대세요.")).toHaveClass(styles.nfcReading));
+    expect(scanTag).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "NFC 태그 읽기" })).not.toBeInTheDocument();
+
+    await act(async () => finishScan({ records: [], cancelled: true }));
+    const cancelled = await screen.findByText("NFC 읽기가 취소되었습니다. 점검 화면을 다시 열어 주세요.");
+    expect(cancelled).not.toHaveClass(styles.nfcReading);
+    expect(scanTag).toHaveBeenCalledTimes(1);
   });
 
   it("shows missing assignment guidance and does not load inspection lists without a worksite", () => {

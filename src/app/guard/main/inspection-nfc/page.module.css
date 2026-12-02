@@ -246,3 +246,19 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.nfcReading {
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nfcReading {
+    animation: nfc-reading 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes nfc-reading {
+  50% {
+    opacity: 0.35;
+  }
+}

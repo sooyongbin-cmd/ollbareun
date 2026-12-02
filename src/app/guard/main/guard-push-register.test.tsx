@@ -118,9 +118,13 @@ describe("GuardPushRegister", () => {
     }
   });
 
-  it("automatically requests Android app permission at home and registers Web Push", async () => {
+  it.each([
+    { referrer: "android-app://com.olbareum.worker", userAgent: "Mozilla/5.0" },
+    { referrer: "", userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile Safari/537.36" },
+  ])("automatically requests Android permission at home with referrer '$referrer'", async ({ referrer, userAgent }) => {
     writeGuardSession();
-    vi.spyOn(document, "referrer", "get").mockReturnValue("android-app://com.olbareum.worker");
+    vi.spyOn(document, "referrer", "get").mockReturnValue(referrer);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
     const requestPermission = vi.fn().mockResolvedValue("granted");
     vi.stubGlobal("Notification", { permission: "default", requestPermission });
     getSubscriptionMock.mockResolvedValue(null);

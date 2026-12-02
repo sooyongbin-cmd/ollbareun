@@ -20,6 +20,10 @@ type StoredGuardPushRegistration = {
   savedAt: string;
 };
 
+function usesAndroidNotificationFlow() {
+  return isAndroidWorkerTwa() || (typeof navigator !== "undefined" && /\bAndroid\b/i.test(navigator.userAgent));
+}
+
 function urlBase64ToUint8Array(base64String: string) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
@@ -279,9 +283,9 @@ export default function GuardPushRegister() {
       console.log("No active guard employee session. Skipping push subscription.");
       return;
     }
-    const isAndroidApp = isAndroidWorkerTwa();
+    const usesAutomaticPermission = usesAndroidNotificationFlow();
     let permission = Notification.permission;
-    setNeedsPermission(permission === "default" && !isAndroidApp);
+    setNeedsPermission(permission === "default" && !usesAutomaticPermission);
 
     if (permission === "default" && requestAndroidPermission && !androidPermissionRequestedRef.current) {
       androidPermissionRequestedRef.current = true;
@@ -426,13 +430,13 @@ export default function GuardPushRegister() {
   }
 
   useEffect(() => {
-    if (getWorkerIOSPlugin() || isAndroidWorkerTwa()) return;
+    if (getWorkerIOSPlugin() || usesAndroidNotificationFlow()) return;
     const timer = window.setTimeout(() => void registerPush(), 1500);
     return () => window.clearTimeout(timer);
   }, [registerPush]);
 
   useEffect(() => {
-    if (pathname !== "/guard/main" || !isAndroidWorkerTwa()) return;
+    if (pathname !== "/guard/main" || !usesAndroidNotificationFlow()) return;
     const timer = window.setTimeout(() => void registerPush(true), 1500);
     return () => window.clearTimeout(timer);
   }, [pathname, registerPush]);

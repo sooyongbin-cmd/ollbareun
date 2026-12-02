@@ -66,7 +66,7 @@ describe("sendEducationReminderNotifications", () => {
           { id: "1", employee_id: "employee-1", title: "월간교육", education_type: "월간", work_date: "2026-10-03" },
           { id: "2", employee_id: "employee-1", title: "일일교육", education_type: "일일", work_date: "2026-10-06" },
           { id: "3", employee_id: "employee-2", title: "일일교육", education_type: "일일", work_date: workDate },
-          { id: "4", employee_id: "employee-2", title: "월간교육", education_type: "월간", work_date },
+          { id: "4", employee_id: "employee-2", title: "월간교육", education_type: "월간", work_date: workDate },
         ]);
       }
       if (table === "push_subscriptions") {

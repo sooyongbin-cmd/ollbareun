@@ -118,6 +118,33 @@ describe("GuardPushRegister", () => {
     }
   });
 
+  it("automatically requests iOS permission and registers the APNs token from home", async () => {
+    writeGuardSession();
+    const apns = { token: "ab".repeat(32), environment: "production" };
+    const registerNotifications = vi.fn().mockResolvedValue(apns);
+    vi.stubGlobal("Capacitor", {
+      getPlatform: () => "ios",
+      Plugins: {
+        OlbareumWorker: {
+          notificationPermission: vi.fn().mockResolvedValue({ status: "prompt" }),
+          registerNotifications,
+          addListener: vi.fn().mockResolvedValue({ remove: vi.fn() }),
+          consumeEducationTap: vi.fn().mockResolvedValue({ opened: false }),
+        },
+      },
+    });
+
+    await runPushRegistration();
+
+    expect(registerNotifications).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/notifications/subscribe", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ employeeId: "employee-1", apns }),
+    }));
+    expect(registerMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "알림 켜기" })).not.toBeInTheDocument();
+  });
+
   it("saves a newly created browser subscription when no cache exists", async () => {
     writeGuardSession("employee-1");
     const createdSubscription = createSubscription("https://push.example.test/new-endpoint");

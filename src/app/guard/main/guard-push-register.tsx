@@ -110,6 +110,7 @@ export default function GuardPushRegister() {
   const [pushErrorBody, setPushErrorBody] = useState("");
   const [needsPermission, setNeedsPermission] = useState(false);
   const [requestingPermission, setRequestingPermission] = useState(false);
+  const nativeRegistrationEmployeeRef = useRef<string | null>(null);
   const notificationQueueRef = useRef<Notification[]>([]);
   const activeNotificationRef = useRef<Notification | null>(null);
   const seenNotificationKeysRef = useRef(new Set<string>());
@@ -204,24 +205,15 @@ export default function GuardPushRegister() {
     setShowPushErrorModal(true);
   }, []);
 
-  const registerNativePush = useCallback(async (requestPermission: boolean) => {
+  const registerNativePush = useCallback(async () => {
     const plugin = getWorkerIOSPlugin();
     const { employeeId } = readStoredGuardSessionInfo();
-    if (!plugin || !employeeId) return;
+    if (!plugin || !employeeId || nativeRegistrationEmployeeRef.current === employeeId) return;
 
+    nativeRegistrationEmployeeRef.current = employeeId;
     try {
       const { status } = await plugin.notificationPermission();
-      if (status === "denied") {
-        setNeedsPermission(true);
-        if (requestPermission) {
-          showPushError("알림 권한 차단됨", "아이폰 설정에서 올바름 근무자의 알림을 허용해 주세요.");
-        }
-        return;
-      }
-      if (status === "prompt" && !requestPermission) {
-        setNeedsPermission(true);
-        return;
-      }
+      if (status === "denied") return;
 
       const apns = await plugin.registerNotifications();
       if (readStoredGuardSessionInfo().employeeId !== employeeId) return;
@@ -231,14 +223,19 @@ export default function GuardPushRegister() {
         body: JSON.stringify({ employeeId, apns }),
       });
       if (!response.ok) throw new Error("서버에 알림 기기를 등록하지 못했습니다.");
-      setNeedsPermission(false);
     } catch (error) {
-      setNeedsPermission(true);
-      if (requestPermission) {
-        showPushError("알림 연결 실패", error instanceof Error ? error.message : "알림 켜기를 다시 눌러 주세요.");
+      if (nativeRegistrationEmployeeRef.current === employeeId) {
+        nativeRegistrationEmployeeRef.current = null;
       }
+      console.error("Failed to register iOS notifications:", error);
     }
-  }, [showPushError]);
+  }, []);
+
+  useEffect(() => {
+    if (pathname !== "/guard/main" || !getWorkerIOSPlugin()) return;
+    const timer = window.setTimeout(() => void registerNativePush(), 1500);
+    return () => window.clearTimeout(timer);
+  }, [pathname, registerNativePush]);
 
   useEffect(() => {
     const plugin = getWorkerIOSPlugin();
@@ -262,10 +259,7 @@ export default function GuardPushRegister() {
   }, [router]);
 
   const registerPush = useCallback(async () => {
-    if (getWorkerIOSPlugin()) {
-      await registerNativePush(false);
-      return;
-    }
+    if (getWorkerIOSPlugin()) return;
     const sessionInfo = readStoredGuardSessionInfo();
 
     // 1. Check support
@@ -395,15 +389,11 @@ export default function GuardPushRegister() {
       );
       console.error("Failed to subscribe to push notification:", err);
     }
-  }, [registerNativePush, showPushError]);
+  }, [showPushError]);
 
   async function enableNotifications() {
     setRequestingPermission(true);
     try {
-      if (getWorkerIOSPlugin()) {
-        await registerNativePush(true);
-        return;
-      }
       const permission = await Notification.requestPermission();
       if (permission === "granted") {
         await registerPush();

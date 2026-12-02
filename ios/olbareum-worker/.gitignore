@@ -1,0 +1,15 @@
+# Xcode 사용자별 상태와 빌드 산출물
+xcuserdata/
+*.xcuserstate
+build/
+DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# 서명 자료는 저장소에 올리지 않는다
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.cer
+ExportOptions.plist

@@ -75,12 +75,16 @@ describe("guard special remarks page", () => {
     const user = userEvent.setup();
     render(<GuardSpecialRemarksPage />);
 
+    const playAudio = vi.spyOn(HTMLAudioElement.prototype, "play");
     const captureButton = screen.getByRole("button", { name: "촬영" });
     await user.click(captureButton);
     await user.click(captureButton);
 
     const photos = screen.getAllByRole("img", { name: /촬영된 첨부사진/ });
     expect(photos).toHaveLength(2);
+    expect(playAudio.mock.contexts.filter((media) => media instanceof HTMLAudioElement)).toHaveLength(2);
+    expect(playAudio.mock.contexts.find((media) => media instanceof HTMLAudioElement)?.getAttribute("src"))
+      .toBe("/guard-assets/camera-shutter.wav");
     expect(captureButton.compareDocumentPosition(photos[0]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 

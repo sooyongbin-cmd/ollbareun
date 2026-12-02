@@ -115,6 +115,7 @@ export default function GuardSpecialRemarksPage() {
   const router = useRouter();
   const reportingRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const shutterAudioRef = useRef<HTMLAudioElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const speechStopRequestedRef = useRef(false);
@@ -311,6 +312,17 @@ export default function GuardSpecialRemarksPage() {
     recognition.start();
   }
 
+  function playShutterSound() {
+    try {
+      const audio = shutterAudioRef.current ?? new Audio("/guard-assets/camera-shutter.wav");
+      shutterAudioRef.current = audio;
+      audio.currentTime = 0;
+      void audio.play().catch(() => {});
+    } catch {
+      // Audio availability should not affect photo capture.
+    }
+  }
+
   function handleCapture() {
     if (!videoRef.current) {
       setError("카메라가 준비되지 않았습니다.");
@@ -323,6 +335,7 @@ export default function GuardSpecialRemarksPage() {
       setPhotos((current) => [...current, { id, dataUrl, selected: true }]);
       setCameraStatus("사진이 촬영되었습니다.");
       setError("");
+      playShutterSound();
     } catch (captureError) {
       setError(captureError instanceof Error ? captureError.message : "사진을 촬영하지 못했습니다.");
     }

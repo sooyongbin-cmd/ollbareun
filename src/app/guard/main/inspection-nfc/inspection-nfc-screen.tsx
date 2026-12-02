@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { isCurrentInAppBrowser, isStandaloneApp } from "@/lib/in-app-browser";
 import { readStoredGuardSession, readStoredGuardSessionSnapshot, subscribeToGuardSessionChange } from "../../guard-session-storage";
+import { getWorkerIOSPlugin } from "@/lib/worker-ios";
 import styles from "./page.module.css";
 
 type GuardSession = {
@@ -259,14 +260,16 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
   const [workScanOpen, setWorkScanOpen] = useState(false);
   const [alertMessage, setAlertMessage] = useState("");
   const [showAppRequired, setShowAppRequired] = useState(false);
+  const [nativeScanning, setNativeScanning] = useState(false);
   const [isAppContext, setIsAppContext] = useState<boolean | null>(null);
+  const nativeNfc = isAppContext ? getWorkerIOSPlugin() : undefined;
   const [resumeScanAfterUrl, setResumeScanAfterUrl] = useState(false);
   const pendingUrlScanRef = useRef(false);
   const handledPayloadRef = useRef("");
   const workScanOpenRef = useRef(false);
 
   useEffect(() => {
-    setIsAppContext(isStandaloneApp() || document.referrer.startsWith("android-app://"));
+    setIsAppContext(Boolean(getWorkerIOSPlugin()) || isStandaloneApp() || document.referrer.startsWith("android-app://"));
   }, []);
 
   const saveInspectionPayload = useCallback(
@@ -369,6 +372,8 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
       return () => { cancelled = true; };
     }
 
+    if (nativeNfc) return;
+
     const nfcWindow = window as NfcWindow;
     if (!nfcWindow.NDEFReader) {
       const statusTimer = window.setTimeout(() => {
@@ -407,7 +412,33 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
         setStatus("NFC 태그 읽기를 시작하지 못했습니다.");
         setError(scanError instanceof Error ? scanError.message : "NFC 태그 읽기를 시작하지 못했습니다.");
       });
-  }, [isAppContext, resumeScanAfterUrl, saveInspectionSource]);
+  }, [isAppContext, nativeNfc, resumeScanAfterUrl, saveInspectionSource]);
+
+  async function scanNativeTag() {
+    if (!nativeNfc || !employeeId || nativeScanning || saving || workScanOpenRef.current) return;
+    setNativeScanning(true);
+    setError("");
+    try {
+      const result = await nativeNfc.scanTag();
+      if (result.cancelled) return;
+
+      const source = extractSourceFromReading({
+        message: { records: result.records.map((data) => ({ recordType: "text", data })) },
+      });
+      if (!source) throw new Error("NFC 태그 내용을 읽을 수 없습니다.");
+      await saveInspectionSource(source);
+    } catch (scanError) {
+      setError(scanError instanceof Error ? scanError.message : "NFC 태그를 읽지 못했습니다.");
+    } finally {
+      setNativeScanning(false);
+    }
+  }
+
+  const nativeScanButton = nativeNfc && (
+    <Button type="button" disabled={nativeScanning || saving || !employeeId || !worksiteId} onClick={scanNativeTag}>
+      {nativeScanning ? "NFC 태그 읽는 중…" : "NFC 태그 읽기"}
+    </Button>
+  );
 
   function closeWorkScan() {
     setAlertMessage("");
@@ -451,7 +482,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
 
           <div className={styles.description}>
             <p className={styles.descriptionText}>
-              미완료된 구역을 터치한 후 안내 팝업에 맞춰 NFC 스티커를 태깅하면 점검 기록을 저장합니다.
+              {nativeNfc ? "NFC 태그 읽기를 누르고 아이폰을 점검 스티커에 가까이 대세요." : "미완료된 구역을 터치한 후 안내 팝업에 맞춰 NFC 스티커를 태깅하면 점검 기록을 저장합니다."}
             </p>
           </div>
 
@@ -469,6 +500,8 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
               </p>
             </div>
           </div>
+
+          {nativeScanButton}
 
           <div aria-label="NFC 체크포인트 목록" className={styles.checkpointList}>
             {!worksiteId || !employeeId ? <p className={styles.message}>배정된 근무지 정보가 없습니다.</p>
@@ -553,6 +586,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
       <div className="max-w-[37.5rem] mx-auto space-y-6">
         <header>
           <h1 className="text-[2.25rem] font-semibold leading-[1.1]">{title}</h1>
+          {nativeScanButton}
           <p className="mt-2 text-[1.125rem] text-muted-foreground">NFC 스티커를 태그하면 점검 기록을 저장합니다.</p>
         </header>
 

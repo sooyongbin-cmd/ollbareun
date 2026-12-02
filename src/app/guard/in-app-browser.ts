@@ -1,3 +1,4 @@
+import { getWorkerIOSPlugin } from "@/lib/worker-ios";
 import {
   isInAppBrowserUserAgent,
   isCurrentInAppBrowser,
@@ -11,7 +12,7 @@ export function isStandaloneGuardApp() {
   // TWA referrer identifies the launch surface, never an authentication decision.
   const isWorkerTwa = typeof document !== "undefined"
     && document.referrer === "android-app://com.olbareum.worker";
-  return isStandaloneApp() || isWorkerTwa;
+  return isStandaloneApp() || isWorkerTwa || Boolean(getWorkerIOSPlugin());
 }
 
 export async function openGuardInDefaultBrowser() {

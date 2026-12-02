@@ -446,10 +446,12 @@ html[data-manager-theme="dark"] {
 
 /* Guard design tokens and the shared Frame 2 / Frame 30 shell. */
 .guard-app-shell {
+  --guard-safe-area-top: calc(env(safe-area-inset-top, 0px) / var(--guard-zoom-scale, 1));
+  --guard-safe-area-bottom: calc(env(safe-area-inset-bottom, 0px) / var(--guard-zoom-scale, 1));
   min-height: 100dvh;
   max-width: 420px;
   margin: 0 auto;
-  padding-bottom: 60px;
+  padding-bottom: calc(60px + var(--guard-safe-area-bottom));
   overflow-x: hidden;
   background: #f1f4f8;
   color: #141414;
@@ -458,10 +460,11 @@ html[data-manager-theme="dark"] {
 .guard-header {
   display: flex;
   width: 100%;
-  height: 60px;
+  height: calc(60px + var(--guard-safe-area-top));
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
+  padding-top: var(--guard-safe-area-top);
   background: #ffffff;
 }
 
@@ -696,7 +699,8 @@ html[data-manager-theme="dark"] {
 
 .guard-footer {
   width: 100%;
-  height: 60px;
+  height: calc(60px + var(--guard-safe-area-bottom));
+  padding-bottom: var(--guard-safe-area-bottom);
   background: #ffffff;
 }
 

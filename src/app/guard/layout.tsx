@@ -2,12 +2,18 @@ import {
   defaultKakaoOpenGraphMetadata,
   getKakaoOpenGraphMetadata,
 } from "@/lib/system-configs";
-import type { Metadata, ResolvingMetadata } from "next";
+import type { Metadata, ResolvingMetadata, Viewport } from "next";
 import GuardBrowserInfo from "./guard-browser-info";
 import GuardInstallPrompt from "./guard-install-prompt";
 import GuardZoomScope from "./guard-zoom-scope";
 
 export const dynamic = "force-dynamic";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 export async function generateMetadata(
   _: object,

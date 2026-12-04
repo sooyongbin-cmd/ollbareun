@@ -4,6 +4,14 @@ import withSerwistInit from "@serwist/next";
 const nextConfig: NextConfig = {
   // Keep the web app manifest in the initial HTML head for installation discovery.
   htmlLimitedBots: /.*/,
+  async rewrites() {
+    return [
+      {
+        source: "/.well-known/apple-app-site-association",
+        destination: "/api/apple-app-site-association",
+      },
+    ];
+  },
   async redirects() {
     return [
       {

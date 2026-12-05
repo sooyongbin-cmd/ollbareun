@@ -1,0 +1,13 @@
+{
+  "appId": "com.olbareum.worker",
+  "appName": "올바름 근무자",
+  "webDir": "public",
+  "ios": {
+    "handleApplicationNotifications": false
+  },
+  "server": {
+    "url": "https://www.olbareum.com",
+    "appStartPath": "guard",
+    "errorPath": "guard/index.html"
+  }
+}

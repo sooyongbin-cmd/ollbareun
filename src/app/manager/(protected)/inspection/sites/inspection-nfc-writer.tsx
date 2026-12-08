@@ -36,6 +36,7 @@ export default function InspectionNfcWriter({ siteId, className = "" }: { siteId
   const [nfcWriteStatus, setNfcWriteStatus] = useState<"" | "scanning" | "success" | "error">("");
   const [nfcWriteError, setNfcWriteError] = useState("");
   const [nfcAbortController, setNfcAbortController] = useState<AbortController | null>(null);
+  const [copyStatus, setCopyStatus] = useState("");
 
   useEffect(() => {
     return () => {
@@ -50,6 +51,7 @@ export default function InspectionNfcWriter({ siteId, className = "" }: { siteId
       return;
     }
     const url = buildNfcUrl(siteId);
+    setCopyStatus("");
     setNfcUrl(url);
     void handleWriteNfc(url);
   }
@@ -115,6 +117,15 @@ export default function InspectionNfcWriter({ siteId, className = "" }: { siteId
     setNfcWriteError("");
   }
 
+  async function handleCopyNfcUrl() {
+    try {
+      await navigator.clipboard.writeText(nfcUrl);
+      setCopyStatus("NFC URL이 복사되었습니다.");
+    } catch {
+      setCopyStatus("자동 복사에 실패했습니다. NFC URL을 길게 눌러 복사해 주세요.");
+    }
+  }
+
   return (
     <>
       <Button className={`inline-flex min-h-10 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[0.1875rem] focus-visible:ring-ring/50 ${className}`} onClick={handleNfcUrl} type="button" variant="outline">
@@ -173,7 +184,7 @@ export default function InspectionNfcWriter({ siteId, className = "" }: { siteId
               </div>
             )}
 
-            <div className="mt-8">
+            <div className="mt-8 grid grid-cols-2 gap-2">
               <Button
                 className="inline-flex min-h-10 w-full items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[0.1875rem] focus-visible:ring-ring/50"
                 onClick={handleCancelNfcWrite}
@@ -181,8 +192,12 @@ export default function InspectionNfcWriter({ siteId, className = "" }: { siteId
                 variant="outline"
               >
                 {nfcWriteStatus === "success" ? "닫기" : "취소"}
-      </Button>
+              </Button>
+              <Button className="min-h-10" disabled={!nfcUrl} onClick={handleCopyNfcUrl} type="button">
+                복사
+              </Button>
             </div>
+            <p className="text-sm text-muted-foreground empty:sr-only" role="status">{copyStatus}</p>
         </DialogContent>
       </Dialog>
     </>

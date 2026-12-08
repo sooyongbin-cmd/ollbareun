@@ -151,7 +151,7 @@ describe("inspection site detail page", () => {
     expect(screen.queryByRole("button", { name: "QR코드" })).not.toBeInTheDocument();
   });
 
-  it("shows error when attempting NFC write on unsupported browser", async () => {
+  it("copies the displayed NFC URL when NFC writing is unsupported", async () => {
     const user = userEvent.setup();
     render(<InspectionSiteDetailPage params={Promise.resolve({ id: "site-1" })} />);
 
@@ -159,6 +159,11 @@ describe("inspection site detail page", () => {
     await user.click(screen.getByRole("button", { name: "NFC 쓰기" }));
 
     expect(await screen.findByText(/지원하지 않습니다/)).toBeInTheDocument();
+    const urlField = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "NFC URL" });
+    await user.click(screen.getByRole("button", { name: "복사" }));
+
+    expect(await navigator.clipboard.readText()).toBe(urlField.value);
+    expect(await screen.findByText("NFC URL이 복사되었습니다.")).toBeInTheDocument();
   });
 
   it("successfully writes NFC and closes popup when NDEFReader is supported", async () => {

@@ -28,6 +28,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         workerPlugin.finishRegistration(token: nil)
     }
 
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(0, withCompletionHandler: nil)
+        } else {
+            application.applicationIconBadgeNumber = 0
+        }
+    }
+
     func applicationDidEnterBackground(_ application: UIApplication) {
         workerPlugin.interruptSpeechRecognition()
     }

@@ -82,6 +82,7 @@ export async function sendWorkerEducationApns(endpoint: string, alert: { title: 
       aps: {
         alert: { title: alert.title, body: alert.body },
         sound: "default",
+        badge: 1,
       },
       educationReminder: true,
     }));

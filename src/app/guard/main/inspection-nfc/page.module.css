@@ -122,6 +122,7 @@
 }
 
 .checkpointCard {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   width: 100%;
@@ -135,6 +136,20 @@
   border-radius: 10px;
   background: rgb(0 185 239 / 10%);
   color: #1e1e1e;
+}
+
+.checkpointReload {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.checkpointReload:enabled {
+  cursor: pointer;
+}
+
+.checkpointRemarks {
+  position: relative;
 }
 
 .checkpointCard[data-completed="true"] {

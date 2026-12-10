@@ -31,24 +31,32 @@ describe("guard work page", () => {
     expect(await screen.findByRole("heading", { name: "청소구역(NFC 태깅)" })).toBeInTheDocument();
   });
 
-  it("starts iOS NFC on entry and stops the reading indicator when cancelled", async () => {
+  it("reloads the patrol screen from a checkpoint after cancelling iOS NFC", async () => {
     let finishScan: (result: { records: string[]; cancelled: boolean }) => void = () => {};
     const scanTag = vi.fn(() => new Promise<{ records: string[]; cancelled: boolean }>((resolve) => {
       finishScan = resolve;
     }));
     vi.stubGlobal("Capacitor", { getPlatform: () => "ios", Plugins: { OlbareumWorker: { scanTag } } });
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ sites: [], logs: [] })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      sites: [{ id: "site-1", name: "정문", worksite_id: "work-1" }],
+      logs: [],
+    })));
+    const reload = vi.spyOn(window.history, "go").mockImplementation(() => {});
 
     render(<GuardWorkPage />);
 
     await waitFor(() => expect(screen.getByText("NFC 태그를 가까이 대세요.")).toHaveClass(styles.nfcReading));
     expect(scanTag).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "NFC 태그 읽기" })).not.toBeInTheDocument();
+    const checkpoint = await screen.findByRole("button", { name: "정문 · 점검 화면 다시 불러오기" });
+    expect(checkpoint).toBeDisabled();
 
     await act(async () => finishScan({ records: [], cancelled: true }));
-    const cancelled = await screen.findByText("NFC 읽기가 취소되었습니다. 점검 화면을 다시 열어 주세요.");
+    const cancelled = await screen.findByText("NFC 읽기가 취소되었습니다. 점검지를 터치해 다시 시도해 주세요.");
     expect(cancelled).not.toHaveClass(styles.nfcReading);
     expect(scanTag).toHaveBeenCalledTimes(1);
+    expect(checkpoint).toBeEnabled();
+    fireEvent.click(checkpoint);
+    expect(reload).toHaveBeenCalledExactlyOnceWith(0);
   });
 
   it("shows missing assignment guidance and does not load inspection lists without a worksite", () => {

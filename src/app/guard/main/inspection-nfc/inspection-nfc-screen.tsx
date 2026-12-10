@@ -390,7 +390,9 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
 
           setNativeScanning(false);
           if (result.cancelled) {
-            setStatus("NFC 읽기가 취소되었습니다. 점검 화면을 다시 열어 주세요.");
+            setStatus(presentation === "work"
+              ? "NFC 읽기가 취소되었습니다. 점검지를 터치해 다시 시도해 주세요."
+              : "NFC 읽기가 취소되었습니다. 점검 화면을 다시 열어 주세요.");
             return;
           }
           const source = extractSourceFromReading({
@@ -447,7 +449,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
         setStatus("NFC 태그 읽기를 시작하지 못했습니다.");
         setError(scanError instanceof Error ? scanError.message : "NFC 태그 읽기를 시작하지 못했습니다.");
       });
-  }, [canScanNative, isAppContext, nativeNfc, nativeScanAttempt, resumeScanAfterUrl, saveInspectionSource]);
+  }, [canScanNative, isAppContext, nativeNfc, nativeScanAttempt, presentation, resumeScanAfterUrl, saveInspectionSource]);
 
   function closeWorkScan() {
     setAlertMessage("");
@@ -493,7 +495,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
 
           <div className={styles.description}>
             <p className={styles.descriptionText}>
-              {nativeNfc ? "아이폰 위쪽을 점검 스티커에 대면 점검 기록이 저장됩니다." : "미완료된 구역을 터치한 후 안내 팝업에 맞춰 NFC 스티커를 태깅하면 점검 기록을 저장합니다."}
+              {nativeNfc ? "아이폰 위쪽을 점검 스티커에 대면 점검 기록이 저장됩니다." : "점검지를 터치해 화면을 다시 불러온 뒤 NFC 스티커를 태깅해 주세요."}
             </p>
           </div>
 
@@ -529,6 +531,13 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
                     data-completed={completed}
                     key={site.id}
                   >
+                    <button
+                      aria-label={`${site.name} · 점검 화면 다시 불러오기`}
+                      className={styles.checkpointReload}
+                      disabled={nativeScanning || workScanOpen}
+                      onClick={() => window.history.go(0)}
+                      type="button"
+                    />
                     <div className={styles.checkpointDetails}>
                       <h2 className={styles.checkpointTitle}>{site.name}</h2>
                       <p className={styles.checkpointTime}>{completionTime}</p>
@@ -544,7 +553,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
                       </span>
                       {completed && (
                         <Button asChild size="sm" variant="outline" style={{ minHeight: 0, height: "auto", paddingBlock: "calc((3em - 1lh - 2px) / 4)" }}>
-                          <Link href={specialRemarksHref(site.id)}>특이사항</Link>
+                          <Link className={styles.checkpointRemarks} href={specialRemarksHref(site.id)}>특이사항</Link>
                         </Button>
                       )}
                     </div>

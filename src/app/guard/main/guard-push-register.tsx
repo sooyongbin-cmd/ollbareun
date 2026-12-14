@@ -40,28 +40,16 @@ async function inspectPush(): Promise<PushStatus> {
   }
 }
 
-function PushDiagnostics() {
-  const [permission, setPermission] = useState("조회 중");
-  const [[worker, subscription], setPush] = useState<PushStatus>(["조회 중", "조회 중"]);
-  const [copyLabel, setCopyLabel] = useState("진단 정보 복사");
+async function inspectNotificationPermission() {
+  try {
+    const status = await navigator.permissions.query({ name: "notifications" });
+    return status.state;
+  } catch {
+    return "조회 불가";
+  }
+}
 
-  useEffect(() => {
-    let active = true;
-    async function inspectPermission() {
-      try {
-        const status = await navigator.permissions.query({ name: "notifications" });
-        if (active) setPermission(status.state);
-      } catch {
-        if (active) setPermission("조회 불가");
-      }
-    }
-    void inspectPermission();
-    void inspectPush().then(result => {
-      if (active) setPush(result);
-    });
-    return () => { active = false; };
-  }, []);
-
+async function copyPushDiagnostics(permission: string, [worker, subscription]: PushStatus) {
   const report = [
     "접속 주소  " + window.location.origin + window.location.pathname,
     "실행 출처  " + launchOrigin(document.referrer),
@@ -73,27 +61,11 @@ function PushDiagnostics() {
     "브라우저 및 OS (UA)  " + navigator.userAgent,
   ].join("\n");
 
-  async function copyReport() {
-    try {
-      await navigator.clipboard.writeText(report);
-      setCopyLabel("복사 완료");
-    } catch {
-      setCopyLabel("복사 실패 · 본문 길게 누르기");
-    }
+  try {
+    await navigator.clipboard.writeText(report);
+  } catch (error) {
+    console.warn("Failed to copy guard push diagnostics:", error);
   }
-
-  return (
-    <div className="min-w-0 space-y-2">
-      <h3 className="text-sm font-semibold">알림 진단 정보</h3>
-      <div className="max-h-[38dvh] select-text overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-sm leading-relaxed">
-        {report}
-      </div>
-      <Button type="button" variant="outline" className="w-full" onClick={copyReport}
-        disabled={[permission, worker, subscription].includes("조회 중")}>
-        {copyLabel}
-      </Button>
-    </div>
-  );
 }
 
 const guardPushRegistrationStorageKey = "ollbareun.guard.pushRegistration";
@@ -203,6 +175,7 @@ export default function GuardPushRegister() {
   const [pushErrorBody, setPushErrorBody] = useState("");
   const [needsPermission, setNeedsPermission] = useState(false);
   const [requestingPermission, setRequestingPermission] = useState(false);
+  const pushDiagnosticsRef = useRef<{ permission: string; push: PushStatus } | null>(null);
   const androidPermissionRequestedRef = useRef(false);
   const nativeRegistrationEmployeeRef = useRef<string | null>(null);
   const notificationQueueRef = useRef<Notification[]>([]);
@@ -294,6 +267,15 @@ export default function GuardPushRegister() {
     };
   }, [checkPendingNotifications, pathname]);
   const showPushError = useCallback((title: string, description: string) => {
+    if (title === blockedTitle) {
+      const diagnostics: { permission: string; push: PushStatus } = {
+        permission: "조회 중",
+        push: ["조회 중", "조회 중"],
+      };
+      pushDiagnosticsRef.current = diagnostics;
+      void inspectNotificationPermission().then(permission => { diagnostics.permission = permission; });
+      void inspectPush().then(push => { diagnostics.push = push; });
+    }
     setPushErrorTitle(title);
     setPushErrorBody(description);
     setShowPushErrorModal(true);
@@ -567,6 +549,13 @@ export default function GuardPushRegister() {
     window.setTimeout(showNextPendingNotification, 0);
   }
 
+  function confirmBlockedNotification() {
+    setShowPushErrorModal(false);
+    const diagnostics = pushDiagnosticsRef.current;
+    // Start clipboard access in the click handler to retain browser user activation.
+    if (diagnostics) void copyPushDiagnostics(diagnostics.permission, diagnostics.push);
+  }
+
   return (
     <>
       {pathname === "/guard/main" && needsPermission && (
@@ -585,14 +574,13 @@ export default function GuardPushRegister() {
 
       {pushErrorTitle === blockedTitle ? (
         <Dialog open={showPushErrorModal} onOpenChange={setShowPushErrorModal}>
-          <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
+          <DialogContent className="max-w-md">
             <DialogHeader>
               <DialogTitle>{pushErrorTitle}</DialogTitle>
               <DialogDescription>{pushErrorBody}</DialogDescription>
             </DialogHeader>
-            <PushDiagnostics />
             <DialogFooter>
-              <Button type="button" onClick={() => setShowPushErrorModal(false)}>확인</Button>
+              <Button type="button" onClick={confirmBlockedNotification}>확인</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

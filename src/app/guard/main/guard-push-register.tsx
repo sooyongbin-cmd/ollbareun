@@ -22,7 +22,9 @@ function launchOrigin(referrer: string) {
   }
 }
 
-async function inspectPush() {
+type PushStatus = [worker: string, subscription: string];
+
+async function inspectPush(): Promise<PushStatus> {
   try {
     const registration = await getAppPushRegistration("guard");
     if (!registration) return ["미등록", "해당 없음"];
@@ -40,7 +42,7 @@ async function inspectPush() {
 
 function PushDiagnostics() {
   const [permission, setPermission] = useState("조회 중");
-  const [[worker, subscription], setPush] = useState(["조회 중", "조회 중"]);
+  const [[worker, subscription], setPush] = useState<PushStatus>(["조회 중", "조회 중"]);
   const [copyLabel, setCopyLabel] = useState("진단 정보 복사");
 
   useEffect(() => {

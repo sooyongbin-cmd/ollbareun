@@ -1,6 +1,6 @@
 {
   "packageId": "guard.ollbareun.vercel.app",
-  "host": "ollbareun.vercel.app",
+  "host": "www.olbareum.com",
   "name": "올바름 근무자",
   "launcherName": "올바름 근무자",
   "display": "standalone",
@@ -13,18 +13,18 @@
   "backgroundColor": "#FFFFFF",
   "enableNotifications": true,
   "startUrl": "/guard",
-  "iconUrl": "https://ollbareun.vercel.app/icons/logo_only_color-512.png",
-  "maskableIconUrl": "https://ollbareun.vercel.app/icons/logo_only_color-512.png",
+  "iconUrl": "https://www.olbareum.com/icons/logo_only_color-512.png",
+  "maskableIconUrl": "https://www.olbareum.com/icons/logo_only_color-512.png",
   "splashScreenFadeOutDuration": 300,
   "signingKey": {
     "path": "C:\\Users\\A\\.android-signing\\ollbareun-guard\\upload.keystore",
     "alias": "upload"
   },
-  "appVersionName": "1.1",
-  "appVersionCode": 2,
+  "appVersionName": "1.2",
+  "appVersionCode": 3,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
-  "webManifestUrl": "https://ollbareun.vercel.app/guard/manifest.webmanifest",
+  "webManifestUrl": "https://www.olbareum.com/guard/manifest.webmanifest",
   "fallbackType": "customtabs",
   "features": {},
   "alphaDependencies": {
@@ -33,7 +33,7 @@
   "enableSiteSettingsShortcut": true,
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "fullScopeUrl": "https://ollbareun.vercel.app/guard",
+  "fullScopeUrl": "https://www.olbareum.com/guard",
   "minSdkVersion": 21,
   "orientation": "portrait",
   "fingerprints": [
@@ -56,5 +56,5 @@
   "fileHandlers": [],
   "launchHandlerClientMode": "",
   "displayOverride": [],
-  "appVersion": "1.1"
+  "appVersion": "1.2"
 }

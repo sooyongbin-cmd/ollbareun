@@ -7,6 +7,92 @@ import AlertModal from "@/components/modals/alert-modal";
 import { isAndroidWorkerTwa } from "../in-app-browser";
 import { readStoredGuardSession } from "../guard-session-storage";
 import { getAppPushRegistration, registerAppPushWorker } from "@/lib/app-push-registration";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+
+const blockedTitle = "알림 권한 차단됨";
+
+function launchOrigin(referrer: string) {
+  if (!referrer) return "정보 없음";
+  try {
+    const url = new URL(referrer);
+    return url.protocol === "android-app:" ? "android-app://" + url.host : url.origin;
+  } catch {
+    return "확인 불가";
+  }
+}
+
+async function inspectPush() {
+  try {
+    const registration = await getAppPushRegistration("guard");
+    if (!registration) return ["미등록", "해당 없음"];
+    const status = registration.active?.state ?? "등록 중";
+    try {
+      const subscription = await registration.pushManager.getSubscription();
+      return [status, subscription ? "있음" : "없음"];
+    } catch {
+      return [status, "조회 실패"];
+    }
+  } catch {
+    return ["조회 실패", "확인 불가"];
+  }
+}
+
+function PushDiagnostics() {
+  const [permission, setPermission] = useState("조회 중");
+  const [[worker, subscription], setPush] = useState(["조회 중", "조회 중"]);
+  const [copyLabel, setCopyLabel] = useState("진단 정보 복사");
+
+  useEffect(() => {
+    let active = true;
+    async function inspectPermission() {
+      try {
+        const status = await navigator.permissions.query({ name: "notifications" });
+        if (active) setPermission(status.state);
+      } catch {
+        if (active) setPermission("조회 불가");
+      }
+    }
+    void inspectPermission();
+    void inspectPush().then(result => {
+      if (active) setPush(result);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const report = [
+    "접속 주소  " + window.location.origin + window.location.pathname,
+    "실행 출처  " + launchOrigin(document.referrer),
+    "Notification.permission  " + Notification.permission,
+    "Permissions API  " + permission,
+    "TWA 감지  " + (isAndroidWorkerTwa() ? "예" : "미감지"),
+    "Service Worker (/guard/)  " + worker,
+    "Push 구독  " + subscription,
+    "브라우저 및 OS (UA)  " + navigator.userAgent,
+  ].join("\n");
+
+  async function copyReport() {
+    try {
+      await navigator.clipboard.writeText(report);
+      setCopyLabel("복사 완료");
+    } catch {
+      setCopyLabel("복사 실패 · 본문 길게 누르기");
+    }
+  }
+
+  return (
+    <div className="min-w-0 space-y-2">
+      <h3 className="text-sm font-semibold">알림 진단 정보</h3>
+      <div className="max-h-[38dvh] select-text overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-sm leading-relaxed">
+        {report}
+      </div>
+      <Button type="button" variant="outline" className="w-full" onClick={copyReport}
+        disabled={[permission, worker, subscription].includes("조회 중")}>
+        {copyLabel}
+      </Button>
+    </div>
+  );
+}
 
 const guardPushRegistrationStorageKey = "ollbareun.guard.pushRegistration";
 
@@ -299,7 +385,7 @@ export default function GuardPushRegister() {
     }
     if (permission === "default") return;
     if (permission === "denied") {
-      showPushError("알림 권한 차단됨", "설정에서 올바름 근무자의 알림을 허용해 주세요.");
+      showPushError(blockedTitle, "설정에서 올바름 근무자의 알림을 허용해 주세요.");
       return;
     }
     // 3. Register service worker
@@ -420,7 +506,7 @@ export default function GuardPushRegister() {
         await registerPush();
       } else if (permission === "denied") {
         setNeedsPermission(false);
-        showPushError("알림 권한 차단됨", "설정에서 올바름 근무자의 알림을 허용해 주세요.");
+        showPushError(blockedTitle, "설정에서 올바름 근무자의 알림을 허용해 주세요.");
       }
     } catch {
       showPushError("알림 권한 요청 실패", "알림 켜기를 다시 눌러 주세요.");
@@ -495,13 +581,28 @@ export default function GuardPushRegister() {
         buttonLabel="확인"
       />
 
-      <AlertModal
-        isOpen={showPushErrorModal}
-        onClose={() => setShowPushErrorModal(false)}
-        title={pushErrorTitle}
-        description={pushErrorBody}
-        buttonLabel="확인"
-      />
+      {pushErrorTitle === blockedTitle ? (
+        <Dialog open={showPushErrorModal} onOpenChange={setShowPushErrorModal}>
+          <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>{pushErrorTitle}</DialogTitle>
+              <DialogDescription>{pushErrorBody}</DialogDescription>
+            </DialogHeader>
+            <PushDiagnostics />
+            <DialogFooter>
+              <Button type="button" onClick={() => setShowPushErrorModal(false)}>확인</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : (
+        <AlertModal
+          isOpen={showPushErrorModal}
+          onClose={() => setShowPushErrorModal(false)}
+          title={pushErrorTitle}
+          description={pushErrorBody}
+          buttonLabel="확인"
+        />
+      )}
     </>
   );
 }

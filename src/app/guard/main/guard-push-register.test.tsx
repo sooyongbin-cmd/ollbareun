@@ -232,50 +232,29 @@ describe("GuardPushRegister", () => {
     expect(screen.queryByRole("heading", { name: "푸시 알림 연결 준비 중" })).not.toBeInTheDocument();
   });
 
-  it.each(["확인", "Close"])("copies hidden push diagnostics only when the blocked modal is confirmed (%s)", async (button) => {
+  it("shows a confirmation modal when notification permission is blocked", async () => {
     writeGuardSession("employee-1");
-    const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("Notification", {
       permission: "denied",
       requestPermission: vi.fn(),
     });
-    vi.stubGlobal("navigator", {
-      userAgent: "Mozilla/5.0 (Linux; Android 14)",
-      serviceWorker: {
-        ...navigator.serviceWorker,
-        getRegistration: vi.fn().mockResolvedValue({
-          scope: new URL("/guard/", window.location.origin).href,
-          active: { state: "activated" },
-          pushManager: { getSubscription: vi.fn().mockResolvedValue(null) },
-        }),
-      },
-      permissions: { query: vi.fn().mockResolvedValue({ state: "denied" }) },
-      clipboard: { writeText },
+
+    render(<GuardPushRegister />);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
-    await runPushRegistration();
-
     expect(screen.getByRole("heading", { name: "알림 권한 차단됨" })).toBeInTheDocument();
-    expect(screen.getByText("설정에서 올바름 근무자의 알림을 허용해 주세요.")).toBeInTheDocument();
-    expect(screen.queryByText("알림 진단 정보")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Notification\.permission/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "진단 정보 복사" })).not.toBeInTheDocument();
-    expect(writeText).not.toHaveBeenCalled();
+    expect(screen.getByText("브라우저 설정에서 알림 권한을 다시 허용해야 교육알림 Push를 받을 수 있습니다.")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: button }));
+    fireEvent.click(screen.getByRole("button", { name: "확인" }));
 
     expect(screen.queryByRole("heading", { name: "알림 권한 차단됨" })).not.toBeInTheDocument();
-    if (button === "확인") {
-      expect(writeText).toHaveBeenCalledExactlyOnceWith(expect.stringContaining([
-        "Notification.permission  denied",
-        "Permissions API  denied",
-        "TWA 감지  미감지",
-        "Service Worker (/guard/)  activated",
-        "Push 구독  없음",
-      ].join("\n")));
-    } else {
-      expect(writeText).not.toHaveBeenCalled();
-    }
   });
 
   it("skips the server save when the current employee and endpoint were already saved", async () => {

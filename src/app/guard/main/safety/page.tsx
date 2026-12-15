@@ -47,7 +47,7 @@ const youtubePlayerEndedState = 0;
 const requiredPlaybackRate = 1;
 const watchProgressIntervalMs = 500;
 const maximumAllowedForwardSeconds = 3;
-const completionWatchRatio = 0.95;
+const completionWatchRatio = 0.9;
 
 type WatchProgress = {
   lastAllowedTime: number;

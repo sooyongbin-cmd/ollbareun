@@ -159,6 +159,7 @@ export default function GuardSafetyEducationPage() {
   const [listError, setListError] = useState("");
   const [completionError, setCompletionError] = useState("");
   const [message, setMessage] = useState("");
+  const [watchPercent, setWatchPercent] = useState(0);
   const [selectedDurationSeconds, setSelectedDurationSeconds] = useState<number | null>(null);
   const [selectedDurationStatus, setSelectedDurationStatus] = useState<DurationRefreshStatus>("idle");
   const [playerReady, setPlayerReady] = useState(() => typeof window !== "undefined" && Boolean(window.YT?.Player));
@@ -426,6 +427,11 @@ export default function GuardSafetyEducationPage() {
       if (elapsedSinceLastSample > 0) {
         progress.watchedSeconds += elapsedSinceLastSample;
         progress.lastAllowedTime = currentTime;
+
+        const duration = player.getDuration();
+        if (duration > 0 && Number.isFinite(duration)) {
+          setWatchPercent(Math.min(100, Math.floor((progress.watchedSeconds * 100) / duration)));
+        }
       }
 
       progress.lastSampleTime = currentTime;
@@ -485,6 +491,7 @@ export default function GuardSafetyEducationPage() {
                   key={resource.id}
                   onClick={() => {
                     setLoadedIframeResourceId(null);
+                    setWatchPercent(0);
                     setSelectedResource(resource);
                     setSelectedDurationStatus("loading");
                     setMessage("");
@@ -533,7 +540,7 @@ export default function GuardSafetyEducationPage() {
                 {selectedResource && selectedEmbedUrl ? (
                   <> (동영상 길이: {selectedDurationSeconds === null && selectedDurationStatus === "loading"
                     ? "확인 중..."
-                    : formatYoutubeDuration(selectedDurationSeconds)})</>
+                    : formatYoutubeDuration(selectedDurationSeconds)} · 이수율: {watchPercent}%)</>
                 ) : null}
               </DialogDescription>
             </DialogHeader>

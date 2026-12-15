@@ -45,7 +45,7 @@ type DurationRefreshStatus = "idle" | "loading" | "ready" | "unavailable";
 const youtubeApiScriptId = "youtube-iframe-api";
 const youtubePlayerEndedState = 0;
 const requiredPlaybackRate = 1;
-const watchProgressIntervalMs = 1000;
+const watchProgressIntervalMs = 500;
 const maximumAllowedForwardSeconds = 3;
 const completionWatchRatio = 0.95;
 

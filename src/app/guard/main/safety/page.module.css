@@ -29,7 +29,6 @@
 .descriptionText,
 .educationTitle,
 .educationStatus,
-.message,
 .error,
 .emptyState p {
   margin: 0;
@@ -215,18 +214,10 @@
   font-weight: 400;
 }
 
-.message,
 .error {
   margin-top: 12px;
   font-size: 14px;
   line-height: 18px;
-}
-
-.message {
-  color: #005bac;
-}
-
-.error {
   color: #d92d20;
 }
 

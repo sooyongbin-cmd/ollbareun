@@ -330,6 +330,7 @@ describe("guard safety education page", () => {
     });
     expect(screen.getByRole("button", { name: `${patrolTitle} (일일)` })).toBeInTheDocument();
     expect(screen.getByText("1/2 완료 (50%)")).toBeInTheDocument();
+    expect(screen.queryByText("교육이수 처리가 완료되었습니다.")).not.toBeInTheDocument();
     await vi.waitFor(() => {
       expect(completionPosts()).toHaveLength(1);
     });

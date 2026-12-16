@@ -158,7 +158,6 @@ export default function GuardSafetyEducationPage() {
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
   const [completionError, setCompletionError] = useState("");
-  const [message, setMessage] = useState("");
   const [watchPercent, setWatchPercent] = useState(0);
   const [selectedDurationSeconds, setSelectedDurationSeconds] = useState<number | null>(null);
   const [selectedDurationStatus, setSelectedDurationStatus] = useState<DurationRefreshStatus>("idle");
@@ -190,7 +189,6 @@ export default function GuardSafetyEducationPage() {
         throw new Error(payload.error ?? "교육이수 정보를 저장하지 못했습니다.");
       }
 
-      setMessage("교육이수 처리가 완료되었습니다.");
       notifyEducationChanged();
       completedResourceIdsRef.current.add(resourceId);
       setCompletedResourceIds((previousIds) =>
@@ -494,7 +492,6 @@ export default function GuardSafetyEducationPage() {
                     setWatchPercent(0);
                     setSelectedResource(resource);
                     setSelectedDurationStatus("loading");
-                    setMessage("");
                     setCompletionError("");
                   }}
                   type="button"
@@ -518,7 +515,6 @@ export default function GuardSafetyEducationPage() {
         )}
       </section>
 
-      {message ? <p role="status" className={styles.message}>{message}</p> : null}
       {completionError && !selectedResource ? <p role="alert" className={styles.error}>{completionError}</p> : null}
         <Dialog
           open={selectedResource !== null}

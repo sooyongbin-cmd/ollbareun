@@ -497,7 +497,7 @@ export default function GuardSafetyEducationPage() {
                   type="button"
                 >
                   <span className={styles.educationTitle} id={titleId}>
-                    {resource.title} ({resource.education_type === "monthly" ? "월별" : educationTypeLabels[resource.education_type]})
+                    {resource.title} ({resource.education_type === "monthly" ? "월별" : resource.education_type === "other" ? "연간" : educationTypeLabels[resource.education_type]})
                   </span>
                   <span className={`${styles.educationStatus} ${completed ? styles.completedStatus : styles.incompleteStatus}`} id={statusId}>
                     {completed ? (

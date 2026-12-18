@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { attendanceEducationStatus, currentEducationStatus, loadEducationDays, markEducationCompletion, parseEducationFilters, readAllEducationRows } from "./education-completions";
+import { attendanceEducationStatus, currentEducationStatus, educationStatusForWorkDate, loadEducationDays, markEducationCompletion, parseEducationFilters, readAllEducationRows } from "./education-completions";
 import { educationToday, educationPeriodStart, requireEducationType } from "./education-periods";
 import { saveAttendance } from "./attendance";
 
@@ -58,19 +58,26 @@ describe("period education", () => {
     }]);
     expect(supabase.rpc).not.toHaveBeenCalled();
   });
-  it("counts earlier quarterly and annual completions within their periods", async () => {
+  it("shares period completion status between the guard and attendance detail screens", async () => {
     const workDate = "2026-10-16";
     const completedAt = "2026-11-22T13:14:39Z";
     const resources = [
+      { id: "month", title: "월별교육", education_type: "월간" },
+      { id: "previous-month", title: "이전 월 교육", education_type: "월간" },
+      { id: "half", title: "반기교육", education_type: "반기" },
+      { id: "previous-half", title: "이전 반기 교육", education_type: "반기" },
+      { id: "future", title: "미래 교육", education_type: "월간" },
       { id: "quarter", title: "분기교육", education_type: "분기" },
       { id: "previous", title: "지난 분기 교육", education_type: "분기" },
       { id: "daily", title: "일일교육", education_type: "일일" },
+      { id: "daily-today", title: "오늘 일일교육", education_type: "일일" },
       { id: "annual", title: "연간교육", education_type: "기타" },
       { id: "last-year", title: "이전 연도 교육", education_type: "기타" },
     ];
     const completions = resources.map(({ id, title, education_type }) => ({
       id, title, education_type, employee_id: "employee-1",
-      work_date: ({ previous: "2026-09-30", annual: "2026-02-01", "last-year": "2025-12-31" } as Record<string, string>)[id] ?? "2026-10-07",
+      work_date: ({ previous: "2026-09-30", annual: "2026-02-01", "last-year": "2025-12-31",
+        "previous-month": "2026-09-30", half: "2026-07-01", "previous-half": "2026-06-30", future: "2026-10-17", "daily-today": workDate } as Record<string, string>)[id] ?? "2026-10-07",
       completed_at: completedAt,
     }));
     const supabase = {
@@ -88,12 +95,21 @@ describe("period education", () => {
 
     const items = await attendanceEducationStatus("employee-1", workDate, supabase as never);
     expect(items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ resourceId: "month", isCompleted: true, completedAt }),
+      expect.objectContaining({ resourceId: "previous-month", isCompleted: false }),
+      expect.objectContaining({ resourceId: "half", isCompleted: true, completedAt }),
+      expect.objectContaining({ resourceId: "previous-half", isCompleted: false }),
+      expect.objectContaining({ resourceId: "future", isCompleted: false }),
       expect.objectContaining({ resourceId: "quarter", isCompleted: true, completedAt }),
       expect.objectContaining({ resourceId: "previous", isCompleted: false }),
       expect.objectContaining({ resourceId: "daily", isCompleted: false }),
+      expect.objectContaining({ resourceId: "daily-today", isCompleted: true, completedAt }),
       expect.objectContaining({ resourceId: "annual", isCompleted: true, completedAt }),
       expect.objectContaining({ resourceId: "last-year", isCompleted: false }),
     ]));
+    const guardRows = await educationStatusForWorkDate("employee-1", workDate, supabase as never);
+    expect(Object.fromEntries(guardRows.map((row) => [row.resource_id, row.is_completed])))
+      .toEqual(Object.fromEntries(items.map((item) => [item.resourceId, item.isCompleted])));
   });
   it("creates a completion row with the snapshot title and supplied work date", async () => {
     const today = "2026-05-26";

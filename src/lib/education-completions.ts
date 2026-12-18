@@ -100,7 +100,7 @@ export async function listEducationCompletions(supabase: SupabaseClient = getSup
   return [...current.values()];
 }
 
-async function educationStatusForDate(employeeId: string, date: string, supabase: SupabaseClient, includePeriodCompletions = false) {
+async function educationStatusForDate(employeeId: string, date: string, supabase: SupabaseClient) {
   type Resource = {
     id: string;
     title: string;
@@ -129,10 +129,8 @@ async function educationStatusForDate(employeeId: string, date: string, supabase
       const query = supabase.from("education_completions")
         .select("id,employee_id,title,work_date,education_type,completed_at")
         .eq("employee_id", employeeId);
-      const byDate = includePeriodCompletions
-        ? query.gte("work_date", yearStart).lte("work_date", date)
-        : query.eq("work_date", date);
-      return byDate.order("work_date", { ascending: false }).order("completed_at", { ascending: false }).order("id").range(from, to);
+      // Non-daily education remains valid for its period, not just the day it was completed.
+      return query.gte("work_date", yearStart).lte("work_date", date).order("work_date", { ascending: false }).order("completed_at", { ascending: false }).order("id").range(from, to);
     }),
   ]);
 
@@ -150,9 +148,7 @@ async function educationStatusForDate(employeeId: string, date: string, supabase
     const educationType = educationTypeByKoreanName[completion.education_type];
     if (!educationType) continue;
     if (completion.employee_id !== employeeId || completion.work_date > date) continue;
-    const periodStart = includePeriodCompletions
-      ? (educationType === "other" ? yearStart : educationPeriodStart(educationType, date))
-      : date;
+    const periodStart = educationType === "other" ? yearStart : educationPeriodStart(educationType, date);
     if (completion.work_date < periodStart) continue;
     for (const resource of matchingResources) {
       if (!isEducationResourceForDate(resource, completion.work_date)) continue;
@@ -212,7 +208,7 @@ export async function attendanceEducationStatus(
     throw new Error("출근 날짜를 확인할 수 없습니다.");
   }
 
-  const rows = await educationStatusForDate(employeeId, workDate, supabase, true);
+  const rows = await educationStatusForDate(employeeId, workDate, supabase);
   return rows.map((row) => ({
     resourceId: row.resource_id,
     title: row.resource_title,

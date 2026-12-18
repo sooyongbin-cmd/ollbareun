@@ -94,7 +94,7 @@ describe("guard safety education page", () => {
     render(<GuardSafetyEducationPage />);
     await screen.findByText("일일교재 (일일)");
     expect(within(screen.getByLabelText("안전교육 자료")).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "일일교재 (일일)미이수", "월별교재 (월별)미이수", "분기교재 (분기)미이수", "반기교재 (반기)미이수", "기타교재 (기타)미이수",
+      "일일교재 (일일)미이수", "월별교재 (월별)미이수", "분기교재 (분기)미이수", "반기교재 (반기)미이수", "기타교재 (연간)미이수",
     ]);
     expect(screen.queryByText(/지난교재|다음교재/)).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/education/resources?workDate=2026-05-26");

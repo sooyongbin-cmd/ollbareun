@@ -9,6 +9,7 @@ import { readStoredGuardSession } from "../../guard-session-storage";
 import { selectGuardWorkSchedule, type GuardWorkSchedule } from "@/lib/guard-work-schedule";
 import { formatYoutubeDuration, getYoutubeVideoId } from "@/lib/youtube";
 import type { YoutubePlayer } from "@/lib/youtube-iframe-types";
+import { createInitialWatchProgress, hasEnoughEducationWatchTime, requiredPlaybackRate, sampleEducationWatchProgress } from "@/lib/education-watch-progress";
 import styles from "./page.module.css";
 
 type EducationResourceRow = {
@@ -44,24 +45,7 @@ type DurationRefreshStatus = "idle" | "loading" | "ready" | "unavailable";
 
 const youtubeApiScriptId = "youtube-iframe-api";
 const youtubePlayerEndedState = 0;
-const requiredPlaybackRate = 1;
 const watchProgressIntervalMs = 500;
-const maximumAllowedForwardSeconds = 3;
-const completionWatchRatio = 0.9;
-
-type WatchProgress = {
-  lastAllowedTime: number;
-  lastSampleTime: number;
-  watchedSeconds: number;
-};
-
-function createInitialWatchProgress(): WatchProgress {
-  return {
-    lastAllowedTime: 0,
-    lastSampleTime: 0,
-    watchedSeconds: 0,
-  };
-}
 
 function readGuardEmployeeId() {
   const session = readStoredGuardSession<GuardSession>({ touch: true });
@@ -166,7 +150,7 @@ export default function GuardSafetyEducationPage() {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const playerRef = useRef<YoutubePlayer | null>(null);
   const watchProgressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const watchProgressRef = useRef<WatchProgress>(createInitialWatchProgress());
+  const watchProgressRef = useRef(createInitialWatchProgress());
   const completedResourceIdsRef = useRef(new Set<string>());
 
   const markEducationCompletion = useCallback(async (resourceId: string) => {
@@ -354,6 +338,16 @@ export default function GuardSafetyEducationPage() {
       setSelectedDurationStatus("unavailable");
     };
 
+    const completeEducation = (player: YoutubePlayer) => {
+      const resourceId = selectedResource.id;
+      if (player.getPlaybackRate() !== requiredPlaybackRate
+        || !hasEnoughEducationWatchTime(watchProgressRef.current, player.getDuration())
+        || completedResourceIdsRef.current.has(resourceId)) return;
+      completedResourceIdsRef.current.add(resourceId);
+      setWatchPercent(100);
+      void markEducationCompletion(resourceId);
+    };
+
     playerRef.current = new window.YT.Player(iframeRef.current, {
       videoId: getYoutubeVideoId(selectedResource.youtube_link),
       playerVars: {
@@ -374,25 +368,12 @@ export default function GuardSafetyEducationPage() {
         onPlaybackRateChange: (event) => {
           if (event.data !== requiredPlaybackRate) {
             event.target.setPlaybackRate(requiredPlaybackRate);
+            event.target.seekTo(watchProgressRef.current.lastAllowedTime, true);
           }
         },
         onStateChange: (event) => {
-          if (event.data === youtubePlayerEndedState) {
-            const resourceId = selectedResource.id;
-            const player = playerRef.current;
-            const duration = player?.getDuration() ?? 0;
-            const playbackRate = player?.getPlaybackRate() ?? requiredPlaybackRate;
-            const hasEnoughWatchTime =
-              duration > 0 && watchProgressRef.current.watchedSeconds >= duration * completionWatchRatio;
-
-            if (
-              playbackRate === requiredPlaybackRate &&
-              hasEnoughWatchTime &&
-              !completedResourceIdsRef.current.has(resourceId)
-            ) {
-              completedResourceIdsRef.current.add(resourceId);
-              void markEducationCompletion(resourceId);
-            }
+          if (event.data === youtubePlayerEndedState && playerRef.current) {
+            completeEducation(playerRef.current);
           }
         },
       },
@@ -400,39 +381,15 @@ export default function GuardSafetyEducationPage() {
 
     watchProgressIntervalRef.current = setInterval(() => {
       const player = playerRef.current;
-      if (!player) {
-        return;
-      }
+      if (!player) return;
 
-      const currentTime = player.getCurrentTime();
-      const playbackRate = player.getPlaybackRate();
-      const progress = watchProgressRef.current;
-      const elapsedSinceLastSample = currentTime - progress.lastSampleTime;
-
-      if (playbackRate !== requiredPlaybackRate) {
-        player.setPlaybackRate(requiredPlaybackRate);
-        progress.lastSampleTime = currentTime;
-        return;
-      }
-
-      if (elapsedSinceLastSample > maximumAllowedForwardSeconds) {
-        player.seekTo(progress.lastAllowedTime, true);
-        progress.lastSampleTime = progress.lastAllowedTime;
-        progress.watchedSeconds = Math.min(progress.watchedSeconds, progress.lastAllowedTime);
-        return;
-      }
-
-      if (elapsedSinceLastSample > 0) {
-        progress.watchedSeconds += elapsedSinceLastSample;
-        progress.lastAllowedTime = currentTime;
-
-        const duration = player.getDuration();
-        if (duration > 0 && Number.isFinite(duration)) {
-          setWatchPercent(Math.min(100, Math.floor((progress.watchedSeconds * 100) / duration)));
-        }
-      }
-
-      progress.lastSampleTime = currentTime;
+      const sample = sampleEducationWatchProgress(
+        watchProgressRef.current, player.getCurrentTime(), player.getDuration(), player.getPlaybackRate(),
+      );
+      if (sample.resetPlaybackRate) player.setPlaybackRate(requiredPlaybackRate);
+      if (sample.seekTo !== undefined) player.seekTo(sample.seekTo, true);
+      if (sample.percent !== undefined) setWatchPercent(sample.percent);
+      if (sample.loopCompleted) completeEducation(player);
     }, watchProgressIntervalMs);
 
     return () => {

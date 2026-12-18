@@ -336,4 +336,32 @@ describe("guard safety education page", () => {
     });
     vi.useRealTimers();
   });
+
+  it("records completion once when a Shorts-length video loops without ENDED", async () => {
+    vi.useFakeTimers();
+    render(<GuardSafetyEducationPage />);
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: `${fireTitle} (일일)` })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: `${fireTitle} (일일)` }));
+    fireEvent.load(screen.getByTitle(fireTitle));
+    await vi.waitFor(() => expect(playerInstances).toHaveLength(1));
+    const player = playerInstances[0];
+    player.duration = 15;
+
+    for (let time = 0.5; time <= 14.5; time += 0.5) {
+      player.currentTime = time;
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(completionPosts()).toHaveLength(0);
+    player.currentTime = 0.2;
+    await vi.advanceTimersByTimeAsync(500);
+
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: `${fireTitle} (일일)` })).toHaveAttribute("data-completed", "true");
+      expect(completionPosts()).toHaveLength(1);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    vi.useRealTimers();
+  });
 });

@@ -1,5 +1,5 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { educationToday, educationTypes, educationTypeLabels, isEducationResourceForDate, type EducationType } from "@/lib/education-periods";
+import { educationPeriodStart, educationToday, educationTypes, educationTypeLabels, isEducationResourceForDate, type EducationType } from "@/lib/education-periods";
 
 type AttendanceRecord = {
   employee_id: string;
@@ -223,30 +223,47 @@ export async function loadMonthlyEducationAttendance(yearMonth: string, employee
     resourceCounts[type] = matches.length;
     resourcesByType.set(type, matches);
   }
-  const monthlyCompletions = employeeIds.length && resources.length
+  const yearStart = `${yearMonth.slice(0, 4)}-01-01`;
+  const resourcesBySnapshot = new Map<string, { resource: Resource; periodStart: string }[]>();
+  for (const type of monthlyTypes) {
+    const periodStart = type === "other" ? yearStart : educationPeriodStart(type, monthStart);
+    for (const resource of resourcesByType.get(type) ?? []) {
+      const key = JSON.stringify([resource.title, resource.education_type]);
+      const matches = resourcesBySnapshot.get(key) ?? [];
+      matches.push({ resource, periodStart });
+      resourcesBySnapshot.set(key, matches);
+    }
+  }
+  // A quarterly, semiannual or annual completion can predate the selected month.
+  const periodCompletions = employeeIds.length && resourcesBySnapshot.size
     ? await readAll<CompletionRecord & { title: string }>((from, to) => supabase.from("education_completions")
       .select("employee_id,work_date,title,education_type,completed_at")
-      .in("employee_id", employeeIds).gte("work_date", monthStart).lt("work_date", nextMonth)
+      .in("employee_id", employeeIds).in("education_type", monthlyTypes.map((type) => educationTypeLabels[type]))
+      .gte("work_date", yearStart).lt("work_date", nextMonth)
       .order("id").range(from, to))
     : [];
   const completed = new Set<string>();
   const completedAtBySubject = new Map<string, string>();
-  for (const record of monthlyCompletions) {
-    if (record.work_date === null || record.work_date < monthStart || record.work_date >= nextMonth) continue;
-    const key = JSON.stringify([record.employee_id, record.title, record.education_type]);
-    completed.add(key);
-    if (!record.completed_at || !Number.isFinite(Date.parse(record.completed_at))) continue;
-    const previous = completedAtBySubject.get(key);
-    if (!previous || Date.parse(record.completed_at) > Date.parse(previous)) completedAtBySubject.set(key, record.completed_at);
+  for (const record of periodCompletions) {
+    if (!record.work_date || record.work_date < yearStart || record.work_date >= nextMonth) continue;
+    const matches = resourcesBySnapshot.get(JSON.stringify([record.title, record.education_type])) ?? [];
+    for (const { resource, periodStart } of matches) {
+      if (record.work_date < periodStart || !isEducationResourceForDate(resource, record.work_date)) continue;
+      const key = JSON.stringify([record.employee_id, resource.id]);
+      completed.add(key);
+      if (!record.completed_at || !Number.isFinite(Date.parse(record.completed_at))) continue;
+      const previous = completedAtBySubject.get(key);
+      if (!previous || Date.parse(record.completed_at) > Date.parse(previous)) completedAtBySubject.set(key, record.completed_at);
+    }
   }
   const summaryRows = employeeIds.map((id): MonthlyEducationSummaryRow => {
     const counts = { monthly: 0, quarterly: 0, semiannual: 0, other: 0 };
     const completedAt: NonNullable<MonthlyEducationSummaryRow["completedAt"]> = {};
     for (const type of monthlyTypes) {
       counts[type] = (resourcesByType.get(type) ?? []).filter((resource) =>
-        completed.has(JSON.stringify([id, resource.title, resource.education_type]))).length;
+        completed.has(JSON.stringify([id, resource.id]))).length;
       const times = (resourcesByType.get(type) ?? []).flatMap((resource) => {
-        const time = completedAtBySubject.get(JSON.stringify([id, resource.title, resource.education_type]));
+        const time = completedAtBySubject.get(JSON.stringify([id, resource.id]));
         return time ? [time] : [];
       });
       completedAt[type] = times.length ? times.reduce((latest, time) => Date.parse(time) > Date.parse(latest) ? time : latest) : null;

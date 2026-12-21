@@ -1,0 +1,15 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["TEAMID.com.olbareum.worker"],
+        "components": [
+          {
+            "/": "/guard/main/inspection-nfc",
+            "comment": "NFC 스티커에 기록된 순찰 점검 주소"
+          }
+        ]
+      }
+    ]
+  }
+}

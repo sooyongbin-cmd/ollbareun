@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "올바름 근무자",
+    "slug": "olbareum-worker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "platforms": ["ios"],
+    "ios": {
+      "bundleIdentifier": "com.olbareum.worker",
+      "supportsTablet": false,
+      "associatedDomains": ["applinks:www.olbareum.com", "applinks:olbareum.com"],
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "ko",
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "특이사항 보고에 첨부할 사진을 촬영합니다.",
+        "NSLocationWhenInUseUsageDescription": "출근·퇴근 시 근무지에 있는지 확인합니다."
+      }
+    },
+    "plugins": [
+      [
+        "react-native-nfc-manager",
+        {
+          "nfcPermission": "순찰·청소 구역에 붙은 NFC 스티커를 읽어 점검 기록을 저장합니다.",
+          "includeNdefEntitlement": false
+        }
+      ]
+    ]
+  }
+}

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { listDailyEducationAttendingEmployeeIds } from "./safety-education-attendance";
 import { sendWorkerEducationApns } from "./worker-apns";
-import { sendEducationReminderNotifications } from "./education-reminder-notifications";
+import { processDueEducationReminderJobs, sendEducationReminderNotifications } from "./education-reminder-notifications";
 
 vi.mock("./safety-education-attendance", () => ({ listDailyEducationAttendingEmployeeIds: vi.fn() }));
 
@@ -35,15 +35,35 @@ function pagedRows(data: unknown[]) {
 
 describe("sendEducationReminderNotifications", () => {
   let endpoint: string;
+  let activeJobChecks: boolean[];
+  let jobUpdates: ReturnType<typeof vi.fn>;
+  let claim: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     vi.clearAllMocks();
     endpoint = "https://push.example.test/employee-1";
+    activeJobChecks = [true, true];
+    jobUpdates = vi.fn().mockReturnThis();
+    claim = vi.fn().mockResolvedValue({ data: [{ work_record_id: "shift-1", employee_id: "employee-1", work_date: workDate, due_at: `${workDate}T00:00:00Z`, attempts: 1 }], error: null });
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = "public-key";
     process.env.VAPID_PRIVATE_KEY = "private-key";
 
     vi.mocked(listDailyEducationAttendingEmployeeIds).mockImplementation(async (_date, ids) =>
       ids.filter((id) => id !== "employee-4"));
     const from = vi.fn((table: string) => {
+      if (table === "education_reminder_jobs") {
+        const query = {
+          update: jobUpdates,
+          eq: vi.fn().mockReturnThis(),
+          not: vi.fn().mockReturnThis(),
+          is: vi.fn().mockReturnThis(),
+          select: vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn().mockImplementation(async () => ({
+            data: activeJobChecks.shift() ? { work_record_id: "shift-1" } : null, error: null,
+          })),
+          then: (resolve: (value: unknown) => void) => resolve({ data: [], error: null }),
+        };
+        return query;
+      }
       if (table === "employees") {
         const employees = [
           { id: "employee-1", name: "홍길동", is_retired: false },
@@ -89,7 +109,7 @@ describe("sendEducationReminderNotifications", () => {
       throw new Error(`Unexpected table ${table}`);
     });
 
-    vi.mocked(getSupabaseAdmin).mockReturnValue({ from } as never);
+    vi.mocked(getSupabaseAdmin).mockReturnValue({ from, rpc: claim } as never);
     vi.mocked(webpush.sendNotification).mockResolvedValue({} as never);
   });
 
@@ -123,6 +143,30 @@ describe("sendEducationReminderNotifications", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("sends a queued reminder when the claimed shift is still open", async () => {
+    const result = await processDueEducationReminderJobs();
+    expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+    expect(result.successCount).toBe(1);
+    expect(jobUpdates).toHaveBeenCalledWith(expect.objectContaining({ status: "sent" }));
+  });
+
+  it("does not send or retry a job cancelled after it was claimed", async () => {
+    activeJobChecks = [false];
+    const result = await processDueEducationReminderJobs();
+    expect(webpush.sendNotification).not.toHaveBeenCalled();
+    expect(result.successCount).toBe(0);
+    expect(result.failedCount).toBe(0);
+    expect(jobUpdates).not.toHaveBeenCalledWith(expect.objectContaining({ status: "pending" }));
+  });
+
+  it("rechecks checkout immediately before sending to a device", async () => {
+    activeJobChecks = [true, false];
+    const result = await processDueEducationReminderJobs();
+    expect(webpush.sendNotification).not.toHaveBeenCalled();
+    expect(result.successCount).toBe(0);
+    expect(jobUpdates).not.toHaveBeenCalledWith(expect.objectContaining({ status: "pending" }));
   });
 
   it("limits reminder targets when employeeIds are provided", async () => {

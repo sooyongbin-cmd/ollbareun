@@ -1,7 +1,7 @@
 -- Exercise eligibility and both registration paths without persisting fixtures or sending pushes.
 begin;
 create temporary table reminder_registration_fixture as
-select id, employee_id, work_date, work_intime from public.work_record
+select id, employee_id, work_date, work_intime, work_outtime from public.work_record
 order by (work_date = (now() at time zone 'Asia/Seoul')::date) desc limit 1;
 create trigger reminder_registration_insert after insert on reminder_registration_fixture
 for each row execute function public.schedule_education_reminder_job();
@@ -26,7 +26,7 @@ begin
   on conflict (system_code) do update set content = excluded.content;
 
   -- No resources means no reminder, even after clock-in.
-  insert into reminder_registration_fixture values (fixture.id, fixture.employee_id, '2097-01-10', v_clock);
+  insert into reminder_registration_fixture values (fixture.id, fixture.employee_id, '2097-01-10', v_clock, null);
   if exists(select 1 from public.education_reminder_jobs where work_record_id = fixture.id) then
     raise exception 'No education should not create a job';
   end if;
@@ -60,7 +60,7 @@ begin
   if public.missing_education_count(fixture.employee_id, v_day) <> 4 then
     raise exception 'Completion existence or month matching failed';
   end if;
-  insert into reminder_registration_fixture values (fixture.id, fixture.employee_id, v_day, v_clock);
+  insert into reminder_registration_fixture values (fixture.id, fixture.employee_id, v_day, v_clock, null);
   select due_at into v_due from public.education_reminder_jobs where work_record_id = fixture.id and status = 'pending';
   if v_due is distinct from v_clock + interval '7 minutes' then
     raise exception 'Clock-in did not schedule missing education with the configured delay';
@@ -69,6 +69,24 @@ begin
   if v_due is distinct from (select due_at from public.education_reminder_jobs where work_record_id = fixture.id) then
     raise exception 'Unchanged clock-in rescheduled the job';
   end if;
+
+  -- Actual checkout cancels even a claimed job, and deleting checkout reopens it.
+  update public.education_reminder_jobs set status = 'processing', locked_until = now() + interval '15 minutes'
+  where work_record_id = fixture.id;
+  update reminder_registration_fixture set work_outtime = v_clock + interval '2 minutes';
+  if not exists(select 1 from public.education_reminder_jobs where work_record_id = fixture.id
+    and status = 'cancelled' and locked_until is null and finished_at is not null) then
+    raise exception 'Checkout did not cancel the processing reminder';
+  end if;
+  update reminder_registration_fixture set work_outtime = null;
+  if not exists(select 1 from public.education_reminder_jobs where work_record_id = fixture.id and status = 'pending') then
+    raise exception 'Deleting checkout did not reopen the reminder';
+  end if;
+  update reminder_registration_fixture set work_outtime = v_clock + interval '2 minutes';
+  if not exists(select 1 from public.education_reminder_jobs where work_record_id = fixture.id and status = 'cancelled') then
+    raise exception 'Checkout did not cancel the pending reminder';
+  end if;
+  update reminder_registration_fixture set work_outtime = null;
 
   insert into public.education_completions(employee_id, title, education_type, work_date)
   select fixture.employee_id, title, education_type, v_day from public.education_resources
@@ -79,7 +97,7 @@ begin
   end if;
   delete from public.education_reminder_jobs where work_record_id = fixture.id;
   truncate reminder_registration_fixture;
-  insert into reminder_registration_fixture values (fixture.id, fixture.employee_id, v_day, v_clock);
+  insert into reminder_registration_fixture values (fixture.id, fixture.employee_id, v_day, v_clock, null);
   if exists(select 1 from public.education_reminder_jobs where work_record_id = fixture.id) then
     raise exception 'Fully completed employee received a clock-in job';
   end if;
@@ -101,6 +119,19 @@ begin
     and status = 'pending' and work_date = v_today and due_at = now() + interval '7 minutes') then
     raise exception 'Manual registration did not start its delay at registration time';
   end if;
+  -- Actual checkout (not planned outtime) must prevent manual re-registration and cron claiming.
+  update public.work_record set work_outtime = now() where id = fixture.id;
+  if not exists(select 1 from public.education_reminder_jobs where work_record_id = fixture.id and status = 'cancelled') then
+    raise exception 'Actual work record checkout did not cancel the reminder';
+  end if;
+  select * into v_result from public.register_daily_education_reminders(v_today, array[fixture.employee_id]);
+  if v_result.registered_count <> 0 then raise exception 'Checked-out worker was registered manually'; end if;
+  update public.education_reminder_jobs set status = 'pending', due_at = now(), next_attempt_at = now()
+  where work_record_id = fixture.id;
+  if exists(select 1 from public.claim_due_education_reminder_jobs(100) where work_record_id = fixture.id) then
+    raise exception 'Cron claimed a stale checked-out reminder';
+  end if;
+  update public.work_record set work_outtime = null where id = fixture.id;
   select * into v_result from public.register_daily_education_reminders(v_today, '{}'::uuid[]);
   if v_result.registered_count <> 0 then raise exception 'Empty list registered employees'; end if;
   update public.education_reminder_jobs set status = 'processing' where work_record_id = fixture.id;

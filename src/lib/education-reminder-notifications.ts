@@ -251,7 +251,7 @@ async function finishReminderJob(
   status: "sent" | "skipped",
 ) {
   const now = new Date().toISOString();
-  const { data, error } = await supabase
+  const { error } = await supabase
     .from("education_reminder_jobs")
     .update({
       status,
@@ -263,10 +263,11 @@ async function finishReminderJob(
     })
     .eq("work_record_id", job.work_record_id)
     .eq("status", "processing")
+    .eq("attempts", job.attempts)
     .select("work_record_id");
 
   if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error(`알림 작업 상태를 갱신하지 못했습니다: ${job.work_record_id}`);
+  // A concurrent checkout may already have cancelled this job.
 }
 
 async function retryReminderJob(
@@ -276,7 +277,7 @@ async function retryReminderJob(
 ) {
   const now = new Date();
   const isTerminalFailure = job.attempts >= reminderJobRetryLimit;
-  const { data, error } = await supabase
+  const { error } = await supabase
     .from("education_reminder_jobs")
     .update({
       status: isTerminalFailure ? "failed" : "pending",
@@ -288,10 +289,11 @@ async function retryReminderJob(
     })
     .eq("work_record_id", job.work_record_id)
     .eq("status", "processing")
+    .eq("attempts", job.attempts)
     .select("work_record_id");
 
   if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error(`알림 재시도 상태를 갱신하지 못했습니다: ${job.work_record_id}`);
+  // Do not restore a job cancelled while it was being processed.
 }
 
 async function loadEducationReminderTargets(
@@ -339,6 +341,25 @@ function attendanceReminderPayload(employeeName: string, missingCount: number) {
     body: `${employeeName} 님 ${missingCount}건의 교육을 이수해주세요.`,
     data: { url: educationReminderUrl },
   };
+}
+
+// Recheck the exact claimed shift immediately before contacting a push provider.
+async function isAttendanceReminderStillActive(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  job: EducationReminderJob,
+) {
+  const { data, error } = await supabase
+    .from("education_reminder_jobs")
+    .select("work_record_id, work_record!inner(work_intime, work_outtime)")
+    .eq("work_record_id", job.work_record_id)
+    .eq("status", "processing")
+    .eq("attempts", job.attempts)
+    .eq("employee_id", job.employee_id)
+    .not("work_record.work_intime", "is", null)
+    .is("work_record.work_outtime", null)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return Boolean(data);
 }
 
 /** Process attendance reminders whose configured waiting period has passed. */
@@ -422,6 +443,11 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
       return;
     }
 
+    if (!await isAttendanceReminderStillActive(supabase, job)) {
+      await finishReminderJob(supabase, job, "skipped");
+      return;
+    }
+
     const employeeSubscriptions = subscriptionsByEmployeeId.get(job.employee_id) ?? [];
     if (employeeSubscriptions.length === 0) {
       const reason = "등록된 푸시 구독정보가 없습니다.";
@@ -438,7 +464,12 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
 
     let succeeded = false;
     let lastErrorReason = "";
-    await Promise.all(employeeSubscriptions.map(async (subscription) => {
+    let cancelled = false;
+    for (const subscription of employeeSubscriptions) {
+      if (!await isAttendanceReminderStillActive(supabase, job)) {
+        cancelled = true;
+        break;
+      }
       try {
         await sendEducationPush(subscription, payload);
         result.successCount++;
@@ -451,7 +482,12 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
           deleteSubscriptionEndpoints.add(subscription.endpoint);
         }
       }
-    }));
+    }
+
+    if (cancelled && !succeeded) {
+      await finishReminderJob(supabase, job, "skipped");
+      return;
+    }
 
     if (succeeded) {
       notifiedEmployeeNames.add(employee.name);

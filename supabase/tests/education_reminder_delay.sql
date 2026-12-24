@@ -2,7 +2,7 @@
 -- All fixture settings and queue writes roll back; no push is sent.
 begin;
 create temporary table reminder_attendance_fixture as
-select id, employee_id, work_date, work_intime
+select id, employee_id, work_date, work_intime, work_outtime
 from public.work_record where employee_id is not null limit 1;
 create trigger reminder_fixture_insert after insert on reminder_attendance_fixture
 for each row execute function public.schedule_education_reminder_job();
@@ -32,7 +32,7 @@ begin
       insert into public.system_configs(system_code, content) values ('S000001', scenario.content);
     end if;
     truncate reminder_attendance_fixture;
-    insert into reminder_attendance_fixture values (fixture.id, fixture.employee_id, fixture.work_date, clock_in);
+    insert into reminder_attendance_fixture values (fixture.id, fixture.employee_id, fixture.work_date, clock_in, null);
     select due_at into actual_due from public.education_reminder_jobs where work_record_id = fixture.id;
     if actual_due is distinct from clock_in + make_interval(mins => scenario.minutes) then
       raise exception 'Delay % expected % minutes, got %', scenario.content, scenario.minutes, actual_due;

@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { calculateMonthlyEducationSummary } from "@/lib/monthly-education-summary";
+import { calculateMonthlyEducationSummary, countMissingPeriodicEducation } from "@/lib/monthly-education-summary";
 import { employeeSummary } from "@/lib/employee-summary";
 import ManagerLoadingMessage from "../manager-loading-message";
 import { educationTypeLabels, educationTypes, type EducationType } from "@/lib/education-periods";
@@ -168,7 +168,7 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
     setRunDialogOpen(true);
     setRunResult(null);
     setRunError("");
-    if (date !== currentKstDate()) {
+    if (isDaily && date !== currentKstDate()) {
       setRunError("근무일을 오늘로 조회한 후 교육알림 처리해주세요.");
       return;
     }
@@ -179,7 +179,11 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workDate: date, employeeIds: filteredDailyRows.map((row) => row.employeeId) }),
+        body: JSON.stringify(isDaily
+          ? { workDate: date, employeeIds: filteredDailyRows.map((row) => row.employeeId) }
+          : { yearMonth, employeeIds: filteredMonthlyRows
+            .filter((row) => countMissingPeriodicEducation(row, resourceCounts) > 0)
+            .map((row) => row.employeeId) }),
       });
       const payload = await response.json().catch(() => null);
 
@@ -278,7 +282,7 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
         aria-label={`${title} 조회`}
         className="manager-section rounded-xl border border-border/50 bg-muted/40"
       >
-        <div className="grid gap-4 md:items-end md:grid-cols-[minmax(0,1fr)_12rem_auto]">
+        <div className={`grid gap-4 md:items-end ${isDaily ? "md:grid-cols-[minmax(0,1fr)_12rem_auto]" : "md:grid-cols-[minmax(0,1fr)_12rem_auto_auto]"}`}>
           <div className="min-w-0 flex flex-col gap-2">
             <label className="ml-1 block text-[0.875rem] font-semibold text-muted-foreground" htmlFor={`${mode}-education-name`}>
               이름
@@ -315,13 +319,11 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
               </p>
             </div>
           ) : null}
-          {isDaily ? (
-            <div className="flex items-center justify-end">
+          <div className="flex items-center justify-end">
               <Button className="inline-flex min-h-10 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[0.1875rem] focus-visible:ring-ring/50 w-full text-center md:w-auto gap-2" type="button" disabled={isRunningReminder || loading || Boolean(error)} onClick={() => setReminderConfirmOpen(true)}>
                 <span>{isRunningReminder ? "실행 중…" : "교육알림"}</span>
               </Button>
-            </div>
-          ) : null}
+          </div>
         </div>
       </section>
 
@@ -366,7 +368,7 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
                   return <span className={completed < total ? "font-semibold text-destructive" : "font-semibold text-muted-foreground"} style={completed < total ? { color: "#dc2626" } : undefined}>{total === 0 ? "-" : `${completed}/${total}`}</span>;
                 })()}</TableCell>
                 {monthlyEducationTypes.map((type) => <TableCell key={type} data-label={educationDisplayLabel(type)}>
-                  {resourceCounts[type] === 0 ? "-" : <SummaryMark completed={row[type] > 0}
+                  {resourceCounts[type] === 0 ? "-" : <SummaryMark completed={row[type] >= resourceCounts[type]}
                     label={`${row.employeeName} 근무자 ${educationDisplayLabel(type)} 교육 미이수 처리`}
                     onClick={() => openCompletionDialog(row.employeeId, row.employeeName, type)} />}
                 </TableCell>)}
@@ -409,7 +411,7 @@ export default function EducationAttendancePage({ mode }: { mode: EducationAtten
           setReminderConfirmOpen(false);
           void runEducationReminders();
         }}
-        title="현재 조회된 직원중 미이수자에게 교육이수 알림을 보낼까요?"
+        title={isDaily ? "현재 조회된 직원중 미이수자에게 교육이수 알림을 보낼까요?" : "현재 조회된 직원 중 월별·분기·반기·연간 교육 미이수자에게 교육알림을 보낼까요?"}
       />
 
       <Dialog open={runDialogOpen} onOpenChange={closeRunDialog}>

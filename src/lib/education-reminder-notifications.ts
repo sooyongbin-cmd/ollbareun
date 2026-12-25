@@ -1,8 +1,9 @@
 import { sendWorkerEducationApns } from "./worker-apns";
 import { readAllEducationRows } from "./education-completions";
 import { educationPeriodStart, isEducationResourceForDate, type EducationType } from "./education-periods";
-import { listDailyEducationAttendingEmployeeIds } from "./safety-education-attendance";
+import { listDailyEducationAttendingEmployeeIds, loadMonthlyEducationAttendance } from "./safety-education-attendance";
 import webpush from "web-push";
+import { countMissingPeriodicEducation } from "./monthly-education-summary";
 import { notificationBranding } from "./notification-branding";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
@@ -122,6 +123,36 @@ export async function sendEducationReminderNotifications(
     }];
   });
 
+  return sendReminderTargets(supabase, targets);
+}
+
+/** Recheck the selected monthly report on the server, without requiring today's attendance. */
+export async function sendMonthlyEducationReminderNotifications(
+  { yearMonth, employeeIds }: { yearMonth: string; employeeIds: string[] },
+): Promise<EducationReminderResult> {
+  const supabase = getSupabaseAdmin();
+  const selectedIds = new Set(employeeIds);
+  if (selectedIds.size === 0) return sendReminderTargets(supabase, []);
+  const { summaryRows, resourceCounts } = await loadMonthlyEducationAttendance(yearMonth);
+  const missingByEmployee = new Map(summaryRows
+    .filter((row) => selectedIds.has(row.employeeId))
+    .map((row) => [row.employeeId, countMissingPeriodicEducation(row, resourceCounts)] as const)
+    .filter(([, count]) => count > 0));
+  if (!missingByEmployee.size) return sendReminderTargets(supabase, []);
+  const { data, error } = await supabase.from("employees").select("id, name, is_retired").in("id", [...missingByEmployee.keys()]);
+  if (error) throw new Error(error.message);
+  const targets = ((data ?? []) as EmployeeRow[]).flatMap((employee) => {
+    const missingCount = missingByEmployee.get(employee.id) ?? 0;
+    return employee.is_retired || missingCount === 0 ? [] : [{ employeeId: employee.id, employeeName: employee.name, missingCount }];
+  });
+  return sendReminderTargets(supabase, targets, yearMonth);
+}
+
+async function sendReminderTargets(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  targets: { employeeId: string; employeeName: string; missingCount: number }[],
+  yearMonth?: string,
+): Promise<EducationReminderResult> {
   const targetEmployeeIds = targets.map((target) => target.employeeId);
   let subscriptions: PushSubscriptionRow[] = [];
 
@@ -162,6 +193,9 @@ export async function sendEducationReminderNotifications(
       }
 
       const payload = attendanceReminderPayload(target.employeeName, target.missingCount);
+      if (yearMonth) {
+        payload.body = `${target.employeeName} 님 ${yearMonth} 기준 월별·분기·반기·연간 미이수 교육 ${target.missingCount}건을 확인해주세요.`;
+      }
 
       let employeeNotified = false;
       let lastErrorReason = "";

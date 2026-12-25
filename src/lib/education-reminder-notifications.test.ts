@@ -1,11 +1,11 @@
 import webpush from "web-push";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { listDailyEducationAttendingEmployeeIds } from "./safety-education-attendance";
+import { listDailyEducationAttendingEmployeeIds, loadMonthlyEducationAttendance } from "./safety-education-attendance";
 import { sendWorkerEducationApns } from "./worker-apns";
-import { processDueEducationReminderJobs, sendEducationReminderNotifications } from "./education-reminder-notifications";
+import { processDueEducationReminderJobs, sendEducationReminderNotifications, sendMonthlyEducationReminderNotifications } from "./education-reminder-notifications";
 
-vi.mock("./safety-education-attendance", () => ({ listDailyEducationAttendingEmployeeIds: vi.fn() }));
+vi.mock("./safety-education-attendance", () => ({ listDailyEducationAttendingEmployeeIds: vi.fn(), loadMonthlyEducationAttendance: vi.fn() }));
 
 vi.mock("./worker-apns", () => ({ sendWorkerEducationApns: vi.fn() }));
 
@@ -167,6 +167,36 @@ describe("sendEducationReminderNotifications", () => {
     expect(webpush.sendNotification).not.toHaveBeenCalled();
     expect(result.successCount).toBe(0);
     expect(jobUpdates).not.toHaveBeenCalledWith(expect.objectContaining({ status: "pending" }));
+  });
+
+  it("uses monthly list eligibility, excluding daily-only, retired and out-of-filter employees", async () => {
+    vi.mocked(loadMonthlyEducationAttendance).mockResolvedValue({
+      resourceCounts: { daily: 1, monthly: 2, quarterly: 1, semiannual: 0, other: 1 },
+      summaryRows: [
+        { employeeId: "employee-1", employeeName: "홍길동", monthly: 1, quarterly: 0, semiannual: 0, other: 1 },
+        { employeeId: "employee-2", employeeName: "이순신", monthly: 2, quarterly: 1, semiannual: 0, other: 1 },
+        { employeeId: "employee-3", employeeName: "은퇴자", monthly: 0, quarterly: 0, semiannual: 0, other: 0 },
+        { employeeId: "employee-4", employeeName: "미출근자", monthly: 2, quarterly: 1, semiannual: 0, other: 0 },
+        { employeeId: "outside", employeeName: "조회제외", monthly: 0, quarterly: 0, semiannual: 0, other: 0 },
+      ],
+      detailRows: [{ employeeId: "employee-2", employeeName: "이순신", workDate, daily: false, subjects: [{ resourceId: "d", isCompleted: false }] }],
+      dailySubjects: [{ id: "d", title: "일일교육" }],
+    });
+    const result = await sendMonthlyEducationReminderNotifications({ yearMonth: "2026-10", employeeIds });
+    expect(listDailyEducationAttendingEmployeeIds).not.toHaveBeenCalled();
+    expect(result.notifiedEmployeeIds).toEqual(["employee-1"]);
+    expect(result.unregisteredEmployeeIds).toEqual(["employee-4"]);
+    expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(vi.mocked(webpush.sendNotification).mock.calls[0][1] as string);
+    expect(payload.body).toContain("미이수 교육 2건");
+    expect(payload.data.url).toBe("/guard/main/safety");
+  });
+
+  it("does not load or send monthly reminders with an empty list", async () => {
+    const result = await sendMonthlyEducationReminderNotifications({ yearMonth: "2026-10", employeeIds: [] });
+    expect(loadMonthlyEducationAttendance).not.toHaveBeenCalled();
+    expect(result.successCount).toBe(0);
+    expect(webpush.sendNotification).not.toHaveBeenCalled();
   });
 
   it("limits reminder targets when employeeIds are provided", async () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import EducationAttendancePage from "./education-attendance-page";
 import userEvent from "@testing-library/user-event";
@@ -22,7 +22,7 @@ it("shows actual work dates after names and highlights only dates different from
   expect(screen.getByText("김철수 (미화,일반)")).toBeInTheDocument();
 });
 
-it("moves education reminders to the daily page and updates labels", async () => {
+it("shows education reminders on both daily and monthly pages", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ rows: [], summaryRows: [], detailRows: [] })));
   const daily = render(<EducationAttendancePage mode="daily" />);
   expect(screen.getByRole("heading", { name: "일일교육이수" })).toBeInTheDocument();
@@ -30,7 +30,7 @@ it("moves education reminders to the daily page and updates labels", async () =>
   expect(screen.getByRole("button", { name: "교육알림" })).toBeInTheDocument();
   daily.unmount();
   render(<EducationAttendancePage mode="monthly" />);
-  expect(screen.queryByRole("button", { name: "교육알림" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "교육알림" })).toBeInTheDocument();
 });
 
 it("rejects a past work date in a modal without sending reminders", async () => {
@@ -89,11 +89,18 @@ it("renders daily subject columns and completes only the selected subject on its
   const user = userEvent.setup();
   const month = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit" }).format(new Date());
   const workDate = `${month}-03`;
-  const fetchMock = vi.fn(async () => Response.json({
+  let completedDaily = false;
+  const fetchMock = vi.fn(async (url: RequestInfo | URL, _options?: RequestInit) => {
+    if (String(url).endsWith("/complete")) {
+      completedDaily = true;
+      return Response.json({});
+    }
+    return Response.json({
     resourceCounts: { daily: 0, monthly: 0, quarterly: 0, semiannual: 0, other: 0 }, summaryRows: [],
     dailySubjects: [{ id: "d1", title: "일일1" }, { id: "d2", title: "일일2" }, { id: "d3", title: "일일3" }],
-    detailRows: [{ employeeId: "e", employeeName: "홍길동", workDate, subjects: [{ resourceId: "d1", isCompleted: true }, { resourceId: "d2", isCompleted: false }, { resourceId: "d3", isCompleted: null }] }],
-  }));
+    detailRows: [{ employeeId: "e", employeeName: "홍길동", workDate, subjects: [{ resourceId: "d1", isCompleted: true }, { resourceId: "d2", isCompleted: completedDaily }, { resourceId: "d3", isCompleted: null }] }],
+    });
+  });
   vi.stubGlobal("fetch", fetchMock);
   render(<EducationAttendancePage mode="monthly" />);
   const name = await screen.findByText("홍길동", { selector: "td" });
@@ -106,7 +113,7 @@ it("renders daily subject columns and completes only the selected subject on its
   await screen.findByText("처리되었습니다.");
   expect(fetchMock).toHaveBeenCalledWith("/api/manager/safety-education/complete", expect.objectContaining({ body: JSON.stringify({ employeeId: "e", educationType: "daily", yearMonth: month, workDate, resourceId: "d2" }) }));
   await user.click(screen.getByRole("button", { name: "확인" }));
-  expect(within(row).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["홍길동", workDate, "O", "O", "-"]);
+  await waitFor(() => expect(within(screen.getByText("홍길동", { selector: "td" }).closest("tr")!).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["홍길동", workDate, "O", "O", "-"]));
 });
 
 it("keeps the daily fraction and shows monthly O/X marks with the completion action", async () => {
@@ -135,4 +142,32 @@ it("keeps the daily fraction and shows monthly O/X marks with the completion act
   expect(within(name.closest("tr")!).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["홍길동", "1/3", "-", "O", "-", "O"]);
   expect(within(name.closest("tr")!).getAllByText("O").every(mark => mark.classList.contains("text-foreground"))).toBe(true);
   expect(screen.getByText("3/5 60%")).toBeInTheDocument();
+});
+
+it("notifies only filtered monthly rows with missing periodic subjects, including partially completed categories", async () => {
+  const user = userEvent.setup();
+  const fetchMock = vi.fn(async (url: RequestInfo | URL, _options?: RequestInit) => String(url).endsWith("/send")
+    ? Response.json({ notifiedEmployeeIds: ["partial", "annual"], unregisteredCount: 0, failedEmployees: [] })
+    : Response.json({
+      resourceCounts: { daily: 1, monthly: 2, quarterly: 1, semiannual: 0, other: 1 },
+      summaryRows: [
+        { employeeId: "partial", employeeName: "김부분", monthly: 1, quarterly: 1, semiannual: 0, other: 1 },
+        { employeeId: "annual", employeeName: "김연간", monthly: 2, quarterly: 1, semiannual: 0, other: 0 },
+        { employeeId: "daily", employeeName: "김일일", monthly: 2, quarterly: 1, semiannual: 0, other: 1 },
+        { employeeId: "outside", employeeName: "박미이수", monthly: 0, quarterly: 0, semiannual: 0, other: 0 },
+      ],
+      detailRows: [{ employeeId: "daily", employeeName: "김일일", workDate: "2026-10-01", subjects: [{ resourceId: "d", isCompleted: false }] }],
+    }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<EducationAttendancePage mode="monthly" />);
+  await screen.findByText("김부분", { selector: "td" });
+  expect(screen.getByRole("button", { name: "김부분 근무자 월별 교육 미이수 처리" })).toBeInTheDocument();
+  await user.type(screen.getByLabelText("이름"), "김");
+  await user.click(screen.getByRole("button", { name: "교육알림" }));
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("월별·분기·반기·연간");
+  await user.click(screen.getByRole("button", { name: "예" }));
+  expect(await screen.findByText("교육알림을 2명에게 전송했습니다.")).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith("/api/education/reminders/send", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ yearMonth: (screen.getByLabelText("조회년월") as HTMLInputElement).value, employeeIds: ["partial", "annual"] }),
+  }));
 });

@@ -17,3 +17,8 @@ export function calculateMonthlyEducationSummary(
   const completed = summaryCompleted + dailyCompleted;
   return { total, completed, percent: total ? Math.round((completed / total) * 100) : 0 };
 }
+
+/** Counts only periodic subjects, using the same totals as the monthly list. */
+export function countMissingPeriodicEducation(row: MonthlyEducationSummaryRow, resourceCounts: EducationResourceCounts) {
+  return monthlyEducationTypes.reduce((sum, type) => sum + Math.max(0, resourceCounts[type] - row[type]), 0);
+}

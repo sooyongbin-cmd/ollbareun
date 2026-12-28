@@ -246,7 +246,18 @@ function ManagerHomeNotifications() {
           if (!result.ok) return;
           const read = await result.json() as { paths: string[] };
           if (current !== revision) return;
-          for (const path of read.paths) grouped.delete(path);
+          for (const path of read.paths) {
+            // A detail may have been read on another device, or its notification
+            // may have survived an earlier close attempt. Close only that group.
+            for (const message of grouped.get(path) ?? []) {
+              try {
+                message.close();
+              } catch {
+                // Keep the read item out of the inbox; retry on the next refresh.
+              }
+            }
+            grouped.delete(path);
+          }
         }
         setNotices(Array.from(grouped, ([href, messages]) => ({ href, messages })));
         setOpen(grouped.size > 0);

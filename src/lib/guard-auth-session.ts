@@ -55,6 +55,29 @@ export async function createGuardAuthSession(employeeId: string) {
   return { token, setCookie: cookie(token, SESSION_TTL_SECONDS) };
 }
 
+// Only call after a successful, server-authorized worker clock-in.
+export async function renewGuardAuthSessionAfterClockIn(request: Request, employeeId: string) {
+  const token = readCookie(request);
+  if (!token) return null;
+
+  const now = Date.now();
+  const { data, error } = await getSupabaseAdmin()
+    .from("guard_auth_sessions")
+    .update({ expires_at: new Date(now + SESSION_TTL_SECONDS * 1000).toISOString() })
+    .eq("token_hash", hashToken(token))
+    .eq("employee_id", employeeId)
+    .is("revoked_at", null)
+    .gt("expires_at", new Date(now).toISOString())
+    .select("id")
+    .abortSignal(AbortSignal.timeout(5000))
+    .maybeSingle();
+
+  if (error) throw new Error("근무자 세션 유효기간을 갱신하지 못했습니다.");
+  // If the session has expired, been revoked or no longer belongs to this
+  // employee, the conditional update affects no rows. Never revive it.
+  return data ? cookie(token, SESSION_TTL_SECONDS) : null;
+}
+
 export async function requireGuardEmployee(request: Request, claimedEmployeeId?: unknown) {
   const token = readCookie(request);
   if (!token) throw new GuardAuthenticationError();

@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import {
   GuardAuthenticationError,
   GuardAuthorizationError,
   createGuardAuthSession,
+  renewGuardAuthSessionAfterClockIn,
   requireGuardEmployee,
   revokeGuardAuthSession,
 } from "./guard-auth-session";
@@ -79,6 +81,77 @@ describe("server guard sessions", () => {
       "employee-1",
     )).resolves.toMatchObject({ id: "employee-1", role: "경비원" });
     expect(eq).toHaveBeenCalledWith("token_hash", expect.stringMatching(/^[0-9a-f]{64}$/));
+  });
+
+  function mockRenewal(result: { data: { id: string } | null; error: { message: string } | null }) {
+    const query = {
+      eq: vi.fn().mockReturnThis(),
+      is: vi.fn().mockReturnThis(),
+      gt: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      abortSignal: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue(result),
+    };
+    const renewUpdate = vi.fn().mockReturnValue(query);
+    from.mockReturnValueOnce({ update: renewUpdate });
+    return { query, renewUpdate };
+  }
+
+  const cookieRequest = () => new Request("https://example.test/api/attendance/clock-in", {
+    headers: { Cookie: "ollbareun_guard_session=token" },
+  });
+
+  it("renews only the current active employee session for 30 days and returns the same secure cookie", async () => {
+    const now = new Date("2026-12-29T00:00:00Z").getTime();
+    const spy = vi.spyOn(Date, "now").mockReturnValue(now);
+    const { query, renewUpdate } = mockRenewal({ data: { id: "session-1" }, error: null });
+    try {
+      const result = await renewGuardAuthSessionAfterClockIn(cookieRequest(), "employee-1");
+      expect(from).toHaveBeenCalledWith("guard_auth_sessions");
+      expect(renewUpdate).toHaveBeenCalledWith({ expires_at: "2027-01-28T00:00:00.000Z" });
+      expect(query.eq).toHaveBeenCalledWith("token_hash", createHash("sha256").update("token").digest("hex"));
+      expect(query.eq).toHaveBeenCalledWith("employee_id", "employee-1");
+      expect(query.is).toHaveBeenCalledWith("revoked_at", null);
+      expect(query.gt).toHaveBeenCalledWith("expires_at", "2026-12-29T00:00:00.000Z");
+      expect(query.select).toHaveBeenCalledWith("id");
+      expect(result).toContain("ollbareun_guard_session=token");
+      expect(result).toContain("Max-Age=2592000");
+      expect(result).toContain("HttpOnly");
+      expect(result).toContain("SameSite=Lax");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("never returns a refreshed cookie when an expired, revoked or mismatched session matches no rows", async () => {
+    const { query } = mockRenewal({ data: null, error: null });
+    await expect(renewGuardAuthSessionAfterClockIn(cookieRequest(), "employee-1")).resolves.toBeNull();
+    expect(query.is).toHaveBeenCalledWith("revoked_at", null);
+    expect(query.gt).toHaveBeenCalledWith("expires_at", expect.any(String));
+    expect(query.eq).toHaveBeenCalledWith("employee_id", "employee-1");
+  });
+
+  it("does not update anything without a session cookie", async () => {
+    await expect(renewGuardAuthSessionAfterClockIn(new Request("https://example.test/api"), "employee-1")).resolves.toBeNull();
+    expect(getSupabaseAdmin).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("reports a database renewal error without returning a cookie", async () => {
+    mockRenewal({ data: null, error: { message: "database unavailable" } });
+    await expect(renewGuardAuthSessionAfterClockIn(cookieRequest(), "employee-1")).rejects.toThrow("근무자 세션 유효기간을 갱신하지 못했습니다.");
+  });
+
+  it("rejects an already expired or revoked session at authentication", async () => {
+    maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+    await expect(requireGuardEmployee(cookieRequest(), "employee-1")).rejects.toBeInstanceOf(GuardAuthenticationError);
+  });
+
+  it("rejects a retired employee at authentication", async () => {
+    maybeSingle
+      .mockResolvedValueOnce({ data: { employee_id: "employee-1" }, error: null })
+      .mockResolvedValueOnce({ data: { id: "employee-1", is_retired: true }, error: null });
+    await expect(requireGuardEmployee(cookieRequest(), "employee-1")).rejects.toBeInstanceOf(GuardAuthorizationError);
   });
 
   it("revokes the cookie session without returning or storing the raw token", async () => {

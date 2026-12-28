@@ -26,6 +26,7 @@ const guardSession = {
 describe("guard special remarks page", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
     window.sessionStorage.clear();
     window.sessionStorage.setItem("ollbareun.guard.session", JSON.stringify(guardSession));
     currentDataUrls = ["data:image/jpeg;base64,AAAA"];
@@ -114,6 +115,54 @@ describe("guard special remarks page", () => {
       window.history.replaceState(null, "", "/");
       vi.unstubAllGlobals();
     }
+  });
+
+  it("shows cached options at revisit and refreshes the dropdown without erasing the form", async () => {
+    let finish: (response: Response) => void = () => {};
+    const fresh = new Promise<Response>((resolve) => { finish = resolve; });
+    let siteCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/guard/configs/special_001") return Response.json({ enabled: false });
+      return ++siteCalls === 1
+        ? Response.json({ sites: [{ id: "site-1", name: "정문" }, { id: "site-2", name: "후문" }] })
+        : fresh;
+    }));
+    const first = render(<GuardSpecialRemarksPage />);
+    await screen.findByRole("option", { name: "정문" });
+    first.unmount();
+
+    render(<GuardSpecialRemarksPage />);
+    expect(screen.getByRole("option", { name: "정문" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("점검지 (필수)"), { target: { value: "site-2" } });
+    fireEvent.change(screen.getByLabelText("특이사항 내용"), { target: { value: "작성 내용" } });
+    await act(async () => finish(Response.json({ sites: [{ id: "site-2", name: "새 후문" }, { id: "site-3", name: "새 정문" }] })));
+    expect(screen.getByRole("option", { name: "새 후문" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "정문" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("점검지 (필수)")).toHaveValue("site-2");
+    expect(screen.getByLabelText("특이사항 내용")).toHaveValue("작성 내용");
+  });
+
+  it("clears a selected site that disappears from refreshed options and hides cache on auth failure", async () => {
+    const makeResponse = (sites: { id: string; name: string }[]) => Response.json({ sites });
+    let response = Promise.resolve(makeResponse([{ id: "site-1", name: "정문" }]));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === "/api/guard/configs/special_001" ? Response.json({ enabled: false }) : response));
+    const first = render(<GuardSpecialRemarksPage />);
+    await screen.findByRole("option", { name: "정문" });
+    first.unmount();
+    let finish: (response: Response) => void = () => {};
+    response = new Promise<Response>((resolve) => { finish = resolve; });
+    const second = render(<GuardSpecialRemarksPage />);
+    fireEvent.change(screen.getByLabelText("점검지 (필수)"), { target: { value: "site-1" } });
+    await act(async () => finish(makeResponse([{ id: "site-2", name: "후문" }])));
+    expect(screen.getByLabelText("점검지 (필수)")).toHaveValue("");
+    expect(screen.queryByRole("option", { name: "정문" })).not.toBeInTheDocument();
+    second.unmount();
+    response = Promise.resolve(Response.json({}, { status: 403 }));
+    render(<GuardSpecialRemarksPage />);
+    expect(screen.getByRole("option", { name: "후문" })).toBeInTheDocument();
+    await screen.findByText("점검지 목록을 조회할 권한이 없습니다.");
+    expect(screen.queryByRole("option", { name: "후문" })).not.toBeInTheDocument();
   });
 
   it("keeps the capture button before the attachment list and supports multiple photos", async () => {

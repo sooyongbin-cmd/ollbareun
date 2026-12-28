@@ -5,11 +5,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { getWorkerIOSPlugin } from "@/lib/worker-ios";
 import { CameraIcon, CheckIcon, MicIcon, SendIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { readStoredGuardSession } from "../../guard-session-storage";
+import { readStoredGuardSession, readStoredGuardSessionSnapshot, subscribeToGuardSessionChange } from "../../guard-session-storage";
+import { clearGuardSiteCache, guardSiteSessionKey, isSiteOptions, readGuardSiteCache, writeGuardSiteCache } from "../../guard-site-cache";
 
 type GuardSession = {
+  createdAt?: string;
   employee?: {
     id?: string;
     name?: string;
@@ -181,9 +183,16 @@ export default function GuardSpecialRemarksPage() {
   const speechStopRequestedRef = useRef(false);
   const speechRestartTimerRef = useRef<number | null>(null);
   const photoIdRef = useRef(0);
-  const [sites, setSites] = useState<Array<{ id: string; name: string }> | null>(null);
-  const [inspectionSiteId, setInspectionSiteId] = useState("");
-  const [siteError, setSiteError] = useState("");
+  const storedSession = useSyncExternalStore(subscribeToGuardSessionChange, readStoredGuardSessionSnapshot, () => null);
+  let session: GuardSession | null = null;
+  try { session = storedSession ? JSON.parse(storedSession) as GuardSession : null; } catch { /* Invalid stored session. */ }
+  const worksiteId = session?.worksite?.id;
+  const siteKey = guardSiteSessionKey(session);
+  const [siteList, setSiteList] = useState<{ key: string; sites: { id: string; name: string }[] | null; error: string } | null>(null);
+  const [selection, setSelection] = useState<{ key: string; value: string; chosen: boolean } | null>(null);
+  const sites = siteList?.key === siteKey ? siteList.sites : null;
+  const siteError = siteList?.key === siteKey ? siteList.error : "";
+  const inspectionSiteId = selection?.key === siteKey && sites?.some((site) => site.id === selection.value) ? selection.value : "";
   const [content, setContent] = useState("");
   const [photos, setPhotos] = useState<CapturedPhoto[]>([]);
   const [cameraStatus, setCameraStatus] = useState("카메라를 준비하고 있습니다.");
@@ -196,33 +205,51 @@ export default function GuardSpecialRemarksPage() {
   const saving = savingProvider !== null;
 
   useEffect(() => {
+    if (!siteKey || !worksiteId) return;
     const controller = new AbortController();
-    const worksiteId = readStoredGuardSession<GuardSession>()?.worksite?.id;
-    const preselectedId = new URLSearchParams(window.location.search).get("inspectionSiteId");
+    const preselectedId = new URLSearchParams(window.location.search).get("inspectionSiteId") ?? "";
+    const cached = readGuardSiteCache("remarks", siteKey, isSiteOptions);
+    function isCurrent() {
+      return !controller.signal.aborted && guardSiteSessionKey(readStoredGuardSession()) === siteKey;
+    }
+    function applyOptions(options: { id: string; name: string }[]) {
+      setSiteList({ key: siteKey!, sites: options, error: "" });
+      setSelection((previous) => {
+        // User choice wins over URL defaults; a deleted choice is cleared.
+        const old = previous?.key === siteKey ? previous : null;
+        const desired = old?.chosen ? old.value : preselectedId;
+        return { key: siteKey!, value: options.some((site) => site.id === desired) ? desired : "", chosen: old?.chosen ?? false };
+      });
+    }
+    if (cached) applyOptions(cached);
     async function loadSites() {
       try {
-        if (!worksiteId) throw new Error("배정된 근무지가 없습니다.");
-        const response = await fetch(`/api/guard/special-remarks/sites?worksiteId=${encodeURIComponent(worksiteId)}`, {
+        const response = await fetch(`/api/guard/special-remarks/sites?worksiteId=${encodeURIComponent(worksiteId!)}`, {
           cache: "no-store",
           signal: controller.signal,
         });
+        if (!isCurrent()) return;
+        if ([401, 403, 404].includes(response.status)) {
+          clearGuardSiteCache("remarks", siteKey!);
+          setSiteList({ key: siteKey!, sites: null, error: "점검지 목록을 조회할 권한이 없습니다." });
+          setSelection(null);
+          return;
+        }
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error ?? "점검지 목록을 불러오지 못했습니다.");
-        if (controller.signal.aborted) return;
-        const options: Array<{ id: string; name: string }> = payload.sites;
-        setSites(options);
-        if (preselectedId && options.some((site) => site.id === preselectedId)) {
-          setInspectionSiteId(preselectedId);
-        }
+        if (!isCurrent()) return;
+        if (!isSiteOptions(payload.sites)) throw new Error("점검지 목록을 불러오지 못했습니다.");
+        writeGuardSiteCache("remarks", siteKey!, payload.sites);
+        applyOptions(payload.sites);
       } catch (loadError) {
-        if (!controller.signal.aborted) {
-          setSiteError(loadError instanceof Error ? loadError.message : "점검지 목록을 불러오지 못했습니다.");
-        }
+        if (!isCurrent()) return;
+        const message = loadError instanceof Error ? loadError.message : "점검지 목록을 불러오지 못했습니다.";
+        setSiteList({ key: siteKey!, sites: cached, error: cached ? "최신 점검지를 불러오지 못했습니다. 이전 목록을 표시합니다." : message });
       }
     }
     void loadSites();
     return () => controller.abort();
-  }, []);
+  }, [siteKey, worksiteId]);
 
   function finishSpeech() {
     const recognition = recognitionRef.current;
@@ -536,14 +563,14 @@ export default function GuardSpecialRemarksPage() {
           className="w-full rounded-md border border-input bg-background px-3 py-2"
           disabled={saving || !sites?.length}
           id="special-remark-site"
-          onChange={(event) => setInspectionSiteId(event.target.value)}
+          onChange={(event) => { if (siteKey) setSelection({ key: siteKey, value: event.target.value, chosen: true }); }}
           required
           value={inspectionSiteId}
         >
           <option value="">점검지를 선택하세요</option>
           {sites?.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
         </select>
-        {siteError ? <p role="alert">{siteError}</p> : !sites ? <p role="status">점검지를 불러오는 중입니다.</p> : null}
+        {!siteKey ? <p role="alert">배정된 근무지가 없습니다.</p> : siteError ? <p role="alert">{siteError}</p> : !sites ? <p role="status">점검지를 불러오는 중입니다.</p> : null}
         {sites?.length === 0 && <p>현재 근무지에 등록된 점검지가 없습니다.</p>}
       </section>
 

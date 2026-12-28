@@ -22,9 +22,11 @@ import {
 import { isCurrentInAppBrowser, isStandaloneApp } from "@/lib/in-app-browser";
 import { readStoredGuardSession, readStoredGuardSessionSnapshot, subscribeToGuardSessionChange } from "../../guard-session-storage";
 import { getWorkerIOSPlugin } from "@/lib/worker-ios";
+import { clearGuardSiteCache, guardInspectionCacheKey, guardInspectionDate, guardSiteSessionKey, isSiteOptions, readGuardSiteCache, writeGuardSiteCache } from "../../guard-site-cache";
 import styles from "./page.module.css";
 
 type GuardSession = {
+  createdAt?: string;
   employee?: { id?: string; name?: string; role?: string };
   worksite?: { id?: string; name?: string };
 };
@@ -41,6 +43,19 @@ type NdefRecordLike = {
   encoding?: string;
 };
 type InspectionSource = { type: "payload"; value: unknown } | { type: "site-id"; value: string };
+
+type DisplayList = { sites: GuardInspectionList["sites"]; completed: string[]; completionTimes: Record<string, string> };
+type ListState = DisplayList & { key: string; error: string; warning: string };
+
+function isDisplayList(value: unknown): value is DisplayList {
+    if (!value || typeof value !== "object") return false;
+    const list = value as DisplayList;
+    return isSiteOptions(list.sites) && list.sites.every((site) => typeof (site as { worksite_id?: unknown }).worksite_id === "string")
+      && Array.isArray(list.completed) && list.completed.every((id) => typeof id === "string")
+      && Boolean(list.completionTimes) && typeof list.completionTimes === "object"
+      && Object.values(list.completionTimes).every((time) => typeof time === "string");
+}
+
 
 interface GuardInspectionNfcScreenProps {
   presentation?: "legacy" | "work";
@@ -167,10 +182,11 @@ async function postInspectionLog(input: {
       qrPayload: input.qrPayload,
     }),
   });
-  const payload = (await response.json()) as { error?: string };
+  const payload = (await response.json()) as { error?: string; log?: { inspection_site_id?: string; worksite_id?: string; inspected_at?: string } };
   if (!response.ok) {
     throw new Error(payload.error ?? "현장점검을 저장하지 못했습니다.");
   }
+  return payload.log;
 }
 
 async function fetchInspectionSitePayload(siteId: string) {
@@ -192,58 +208,112 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
   const title = presentation === "work"
     ? session?.employee?.role === "미화원" ? "청소구역(NFC 태깅)" : "순찰(NFC 태깅)"
     : session?.employee?.role === "미화원" ? "청소구역(NFC태그)" : "순찰(NFC태그)";
-  const [siteList, setSiteList] = useState<{
-    key: string;
-    sites: GuardInspectionList["sites"];
-    completed: string[];
-    completionTimes: Record<string, string>;
-    error: string;
-  } | null>(null);
-  const [savedSites, setSavedSites] = useState<string[]>([]);
-  const [savedSiteTimes, setSavedSiteTimes] = useState<Record<string, string>>({});
-  const listKey = `${employeeId}:${worksiteId}`;
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const [inspectionDate, setInspectionDate] = useState(guardInspectionDate);
+  // Refresh the date at Seoul midnight (also after returning to a suspended app).
+  useEffect(() => {
+    let timer: number;
+    function refreshDate() {
+      const today = guardInspectionDate();
+      setInspectionDate(today);
+      window.clearTimeout(timer);
+      const nextMidnight = new Date(`${today}T00:00:00+09:00`).getTime() + 24 * 60 * 60 * 1000;
+      timer = window.setTimeout(refreshDate, Math.max(10, nextMidnight - Date.now() + 10));
+    }
+    refreshDate();
+    window.addEventListener("focus", refreshDate);
+    document.addEventListener("visibilitychange", refreshDate);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refreshDate);
+      document.removeEventListener("visibilitychange", refreshDate);
+    };
+  }, []);
+  const scope = guardSiteSessionKey(session);
+  const listKey = scope ? JSON.stringify([scope, inspectionDate]) : null;
+  const [siteList, setSiteList] = useState<ListState | null>(null);
+  const listRef = useRef<ListState | null>(null);
+  const confirmedRef = useRef<{ key: string; times: Record<string, string> } | null>(null);
   const currentList = siteList?.key === listKey ? siteList : null;
 
+  const publishList = useCallback((next: ListState) => {
+    listRef.current = next;
+    setSiteList(next);
+  }, []);
+
+  const persistList = useCallback((next: ListState) => {
+    writeGuardSiteCache("inspection", next.key, { sites: next.sites, completed: next.completed, completionTimes: next.completionTimes });
+  }, []);
+
+  // A GET started before a successful POST must never turn that confirmed
+  // checkpoint back to incomplete, even when its response arrives last.
+  const withConfirmed = useCallback((next: ListState) => {
+    const confirmed = confirmedRef.current;
+    if (confirmed?.key !== next.key) return next;
+    const times = { ...next.completionTimes };
+    const completed = new Set(next.completed);
+    for (const site of next.sites) {
+      if (Object.prototype.hasOwnProperty.call(confirmed.times, site.id)) {
+        completed.add(site.id);
+        times[site.id] = confirmed.times[site.id];
+      }
+    }
+    return { ...next, completed: [...completed], completionTimes: times };
+  }, []);
+
   useEffect(() => {
-    if (!employeeId || !worksiteId) return;
+    if (!employeeId || !worksiteId || !listKey) return;
     const controller = new AbortController();
+    const cached = readGuardSiteCache("inspection", listKey, isDisplayList);
+    if (confirmedRef.current?.key !== listKey) confirmedRef.current = null;
+    if (cached) {
+      publishList({ ...cached, sites: cached.sites.filter((site) => site.worksite_id === worksiteId), key: listKey, error: "", warning: "" });
+    }
+    function isCurrent() {
+      return !controller.signal.aborted && guardInspectionCacheKey(readStoredGuardSession()) === listKey;
+    }
     async function loadSites() {
       try {
         const response = await fetch(`/api/guard/inspection?worksiteId=${encodeURIComponent(worksiteId!)}`, { cache: "no-store", signal: controller.signal });
+        if (!isCurrent()) return;
+        if ([401, 403, 404].includes(response.status)) {
+          clearGuardSiteCache("inspection", listKey!);
+          confirmedRef.current = null;
+          publishList({ key: listKey!, sites: [], completed: [], completionTimes: {}, error: "현장 점검 목록을 불러오지 못했습니다.", warning: "" });
+          return;
+        }
         if (!response.ok) throw new Error("현장 점검 목록을 불러오지 못했습니다.");
         const list = await response.json() as GuardInspectionList;
-        const todayLogs = list.logs;
+        if (!isCurrent()) return;
+        if (!isSiteOptions(list.sites) || !Array.isArray(list.logs)) throw new Error("현장 점검 목록을 불러오지 못했습니다.");
+        const sites = (list.sites as GuardInspectionList["sites"]).filter((site) => site.worksite_id === worksiteId);
+        const todayLogs = list.logs.filter((log) => log.inspection_site_id && typeof log.inspected_at === "string"
+          && Number.isFinite(new Date(log.inspected_at).getTime()) && guardInspectionDate(new Date(log.inspected_at)) === inspectionDate);
         const completed = todayLogs.flatMap((log) => log.inspection_site_id ? [log.inspection_site_id] : []);
         const completionTimes = todayLogs.reduce<Record<string, string>>((times, log) => {
-          if (log.inspection_site_id) {
-            times[log.inspection_site_id] = formatCompletionTime(log.inspected_at);
-          }
+          if (log.inspection_site_id) times[log.inspection_site_id] = formatCompletionTime(log.inspected_at);
           return times;
         }, {});
-        if (!controller.signal.aborted) {
-          setSiteList({
-            key: listKey,
-            sites: list.sites.filter((site) => site.worksite_id === worksiteId),
-            completed,
-            completionTimes,
-            error: "",
-          });
-        }
+        const next = withConfirmed({ key: listKey!, sites, completed, completionTimes, error: "", warning: "" });
+        publishList(next);
+        persistList(next);
       } catch {
-        if (!controller.signal.aborted) {
-          setSiteList({
-            key: listKey,
-            sites: [],
-            completed: [],
-            completionTimes: {},
-            error: "현장 점검 목록을 불러오지 못했습니다.",
-          });
+        if (!isCurrent()) return;
+        const current = listRef.current;
+        if (current?.key === listKey && !current.error) {
+          publishList({ ...withConfirmed(current), warning: "최신 점검 목록을 불러오지 못했습니다. 이전 목록을 표시합니다." });
+        } else {
+          publishList({ key: listKey!, sites: [], completed: [], completionTimes: {}, error: "현장 점검 목록을 불러오지 못했습니다.", warning: "" });
         }
       }
     }
     void loadSites();
     return () => controller.abort();
-  }, [employeeId, worksiteId, listKey]);
+  }, [employeeId, worksiteId, listKey, inspectionDate, persistList, publishList, withConfirmed]);
   const [nfcPayload, setNfcPayload] = useState<InspectionQrPayload | null>(null);
   const [status, setStatus] = useState(nfcScanPrompt);
   const [error, setError] = useState("");
@@ -260,6 +330,18 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
   const pendingUrlScanRef = useRef(false);
   const handledPayloadRef = useRef("");
   const workScanOpenRef = useRef(false);
+  const scanScopeRef = useRef(scope);
+  useEffect(() => {
+    if (scanScopeRef.current === scope) return;
+    scanScopeRef.current = scope;
+    handledPayloadRef.current = "";
+    workScanOpenRef.current = false;
+    setWorkScanOpen(false);
+    setSaving(false);
+    setNfcPayload(null);
+    setAlertMessage("");
+    setError("");
+  }, [scope]);
 
   useEffect(() => {
     setIsAppContext(Boolean(getWorkerIOSPlugin()) || isStandaloneApp() || document.referrer.startsWith("android-app://"));
@@ -270,6 +352,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
       const activeSession = readStoredGuardSession<GuardSession>({ touch: true });
       const employeeId = activeSession?.employee?.id;
       const employeeName = activeSession?.employee?.name;
+      const activeScope = guardSiteSessionKey(activeSession);
 
       if (!employeeId || !employeeName) {
         setError("점검자 정보가 없습니다.");
@@ -289,28 +372,49 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
         const parsed = parseInspectionQrPayload(rawPayload);
         setNfcPayload(parsed);
         setStatus("NFC 태그 자료를 읽었습니다. 점검 기록을 저장하는 중입니다.");
-        await postInspectionLog({
+        const savedLog = await postInspectionLog({
           employeeId,
           employeeName,
           qrPayload: parsed,
         });
-        const savedSiteKey = `${employeeId}:${parsed.worksiteId}:${parsed.siteId}`;
-        setSavedSites((sites) => sites.includes(savedSiteKey) ? sites : [...sites, savedSiteKey]);
-        setSavedSiteTimes((times) => ({ ...times, [savedSiteKey]: formatCompletionTime(new Date().toISOString()) }));
+        const currentSession = readStoredGuardSession<GuardSession>();
+        if (!mountedRef.current || !activeScope || guardSiteSessionKey(currentSession) !== activeScope) return;
+        const savedDate = savedLog?.inspected_at && Number.isFinite(new Date(savedLog.inspected_at).getTime())
+          ? new Date(savedLog.inspected_at) : new Date();
+        const confirmedKey = guardInspectionCacheKey(currentSession, savedDate);
+        const currentKey = guardInspectionCacheKey(currentSession);
+        const savedWorksite = savedLog?.worksite_id ?? parsed.worksiteId;
+        const savedSite = savedLog?.inspection_site_id ?? parsed.siteId;
+        if (confirmedKey && confirmedKey === currentKey && currentSession?.worksite?.id === savedWorksite) {
+          const previous = confirmedRef.current;
+          confirmedRef.current = {
+            key: confirmedKey,
+            times: { ...(previous?.key === confirmedKey ? previous.times : {}), [savedSite]: formatCompletionTime(savedDate.toISOString()) },
+          };
+          const current = listRef.current;
+          if (current?.key === confirmedKey && !current.error) {
+            const next = withConfirmed(current);
+            publishList(next);
+            persistList(next);
+          }
+        }
         clearInitialSourceFromUrl();
         setStatus("NFC 태그 처리가 완료되었습니다.");
         setAlertMessage("NFC 태그 점검이 저장되었습니다.");
       } catch (saveError) {
+        if (!mountedRef.current || guardSiteSessionKey(readStoredGuardSession()) !== activeScope) return;
         handledPayloadRef.current = "";
         setStatus("NFC 태그 처리가 완료되지 않았습니다.");
         setError(saveError instanceof Error ? saveError.message : "NFC 태그 점검을 저장하지 못했습니다.");
       }
     },
-    [],
+    [persistList, publishList, withConfirmed],
   );
 
   const saveInspectionSource = useCallback(
     async (source: InspectionSource) => {
+      if (!mountedRef.current) return;
+      const sourceScope = guardSiteSessionKey(readStoredGuardSession());
       if (presentation === "work") {
         if (workScanOpenRef.current) {
           return;
@@ -330,12 +434,14 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
 
         setStatus("NFC 태그 자료를 읽었습니다. 점검 위치를 확인하는 중입니다.");
         const payload = await fetchInspectionSitePayload(source.value);
+        if (!mountedRef.current || guardSiteSessionKey(readStoredGuardSession()) !== sourceScope) return;
         await saveInspectionPayload(payload);
       } catch (saveError) {
+        if (!mountedRef.current || guardSiteSessionKey(readStoredGuardSession()) !== sourceScope) return;
         setStatus("NFC 태그 처리가 완료되지 않았습니다.");
         setError(saveError instanceof Error ? saveError.message : "점검 위치 정보를 불러오지 못했습니다.");
       } finally {
-        setSaving(false);
+        if (mountedRef.current && guardSiteSessionKey(readStoredGuardSession()) === sourceScope) setSaving(false);
       }
     },
     [presentation, saveInspectionPayload],
@@ -410,8 +516,9 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
     }
 
     const reader = new nfcWindow.NDEFReader();
+    let cancelled = false;
     reader.onreading = (event) => {
-      if (workScanOpenRef.current) {
+      if (cancelled || workScanOpenRef.current) {
         return;
       }
       const source = extractSourceFromReading(event);
@@ -423,7 +530,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
       void saveInspectionSource(source);
     };
     reader.onreadingerror = () => {
-      if (!workScanOpenRef.current) {
+      if (!cancelled && !workScanOpenRef.current) {
         setError("NFC 태그를 읽지 못했습니다. 다시 태그해주세요.");
       }
     };
@@ -431,14 +538,20 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
     reader
       .scan()
       .then(() => {
-        if (!workScanOpenRef.current) {
+        if (!cancelled && !workScanOpenRef.current) {
           setStatus("화면이 켜진 상태에서 태그에 가까이 대주세요.");
         }
       })
       .catch((scanError) => {
+        if (cancelled) return;
         setStatus("NFC 태그 읽기를 시작하지 못했습니다.");
         setError(scanError instanceof Error ? scanError.message : "NFC 태그 읽기를 시작하지 못했습니다.");
       });
+    return () => {
+      cancelled = true;
+      reader.onreading = null;
+      reader.onreadingerror = null;
+    };
   }, [canScanNative, isAppContext, nativeNfc, nativeScanAttempt, presentation, resumeScanAfterUrl, saveInspectionSource]);
 
   function closeWorkScan() {
@@ -469,10 +582,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
 
   if (presentation === "work") {
     const totalCount = currentList?.sites.length ?? 0;
-    const completedCount = currentList?.sites.filter((site) => {
-      const siteKey = `${listKey}:${site.id}`;
-      return currentList.completed.includes(site.id) || savedSites.includes(siteKey);
-    }).length ?? 0;
+    const completedCount = currentList?.sites.filter((site) => currentList.completed.includes(site.id)).length ?? 0;
     const completionPercentage = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 
     return (
@@ -504,15 +614,15 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
             </div>
           </div>
 
+          {currentList?.warning && <p className={styles.message} role="status">{currentList.warning}</p>}
           <div aria-label="NFC 체크포인트 목록" className={styles.checkpointList}>
             {!worksiteId || !employeeId ? <p className={styles.message}>배정된 근무지 정보가 없습니다.</p>
               : !currentList ? <p className={styles.message} role="status">현장 목록을 불러오는 중입니다.</p>
               : currentList.error ? <p className={styles.error} role="alert">{currentList.error}</p>
               : currentList.sites.length === 0 ? <p className={styles.message}>등록된 현장이 없습니다.</p>
               : currentList.sites.map((site) => {
-                const siteKey = `${listKey}:${site.id}`;
-                const completed = currentList.completed.includes(site.id) || savedSites.includes(siteKey);
-                const completionTime = currentList.completionTimes[site.id] ?? savedSiteTimes[siteKey] ?? "완료시간 미등록";
+                const completed = currentList.completed.includes(site.id);
+                const completionTime = currentList.completionTimes[site.id] ?? "완료시간 미등록";
 
                 return (
                   <article
@@ -616,6 +726,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
         </section>
         <section aria-label="NFC체크포인트 목록" className="bg-muted/40 rounded-xl p-6 border border-border/50">
           <h2 className="font-semibold mb-4">NFC체크포인트</h2>
+          {currentList?.warning && <p role="status">{currentList.warning}</p>}
           {!worksiteId || !employeeId ? <p>배정된 근무지 정보가 없습니다.</p>
             : !currentList ? <p role="status">현장 목록을 불러오는 중입니다.</p>
             : currentList.error ? <p role="alert">{currentList.error}</p>
@@ -624,7 +735,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
               {currentList.sites.map((site) => (
                 <li key={site.id} className="flex items-center justify-between gap-3 py-3">
                   <span className="min-w-0 break-words">{site.name}</span>
-                  {(currentList.completed.includes(site.id) || savedSites.includes(`${listKey}:${site.id}`)) && <span className="shrink-0 text-sm font-semibold text-primary">점검완료</span>}
+                  {currentList.completed.includes(site.id) && <span className="shrink-0 text-sm font-semibold text-primary">점검완료</span>}
                 </li>
               ))}
             </ul>}

@@ -60,6 +60,7 @@ describe("guard inspection NFC screen (legacy presentation)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    window.localStorage.clear();
     window.sessionStorage.clear();
     setGuardSession();
     window.history.pushState({}, "", "/guard/main/inspection-nfc");

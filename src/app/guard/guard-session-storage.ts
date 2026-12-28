@@ -1,3 +1,5 @@
+import { clearGuardSiteCaches, guardSiteSessionKey } from "./guard-site-cache";
+
 export const guardSessionStorageKey = "ollbareun.guard.session";
 
 const guardSessionChangedEvent = "ollbareun.guard.session.changed";
@@ -93,6 +95,7 @@ export function clearStoredGuardSession() {
     return;
   }
 
+  clearGuardSiteCaches();
   removeStorageItem(window.localStorage, guardSessionStorageKey);
   removeStorageItem(window.sessionStorage, guardSessionStorageKey);
   notifyGuardSessionChanged();
@@ -167,6 +170,7 @@ export function writeStoredGuardSession<T extends StoredGuardSession>(session: T
     lastActiveAt: nowIso,
   };
 
+  if (options.newLogin || guardSiteSessionKey(existing) !== guardSiteSessionKey(nextSession)) clearGuardSiteCaches();
   const saved = setStorageItem(window.localStorage, guardSessionStorageKey, JSON.stringify(nextSession));
   if (options.newLogin) {
     freshLogin = saved && hasEmployeeId(nextSession)

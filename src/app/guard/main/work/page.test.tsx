@@ -1,3 +1,4 @@
+import { clearStoredGuardSession, writeStoredGuardSession } from "../../guard-session-storage";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -85,6 +86,79 @@ describe("guard work page", () => {
       expect(url).toBe("/api/guard/inspection?worksiteId=work-1");
       expect(options).toMatchObject({ cache: "no-store" });
     }
+  });
+
+  it("revisits with the cached list and a delayed GET cannot erase a confirmed tag", async () => {
+    let readTag: ((event: unknown) => void) | null = null;
+    vi.stubGlobal("NDEFReader", class {
+      set onreading(handler: ((event: unknown) => void) | null) { readTag = handler; }
+      onreadingerror = null;
+      scan = vi.fn(async () => {});
+    });
+    const site = { id: "site-1", worksite_id: "work-1", worksite_name: "본사", name: "정문", sort_order: 1 };
+    let finish: (response: Response) => void = () => {};
+    const delayed = new Promise<Response>((resolve) => { finish = resolve; });
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/guard/inspection?")) return ++listCalls === 1
+        ? Response.json({ sites: [site], logs: [] }) : delayed;
+      if (url === "/api/inspection/sites/site-1") return Response.json({ site });
+      if (url === "/api/inspection/logs") {
+        return Response.json({ log: { inspection_site_id: site.id, worksite_id: site.worksite_id, inspected_at: new Date().toISOString() } });
+      }
+      return Response.json({}, { status: 404 });
+    }));
+    const first = render(<GuardWorkPage />);
+    await screen.findByRole("article", { name: "정문 미완료" });
+    first.unmount();
+    const second = render(<GuardWorkPage />);
+    expect(screen.getByRole("article", { name: "정문 미완료" })).toBeInTheDocument();
+    const tagEvent = { message: { records: [{ recordType: "url", data: "https://www.olbareum.com/guard/main/inspection-nfc?s=site-1" }] } };
+    act(() => readTag?.(tagEvent));
+    fireEvent.click(await screen.findByRole("button", { name: /^완료$/ }));
+    expect(screen.getByRole("article", { name: "정문 체크 완료" })).toBeInTheDocument();
+    await act(async () => finish(Response.json({ sites: [site], logs: [] })));
+    expect(screen.getByRole("article", { name: "정문 체크 완료" })).toBeInTheDocument();
+    second.unmount();
+  });
+
+  it("keeps transient failures visible but removes cached rows on denied access and logout", async () => {
+    const site = { id: "site-1", worksite_id: "work-1", name: "정문" };
+    let status = 200;
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ sites: [site], logs: [] }, { status })));
+    const first = render(<GuardWorkPage />);
+    await screen.findByRole("article", { name: "정문 미완료" });
+    first.unmount();
+    status = 503;
+    const second = render(<GuardWorkPage />);
+    expect(screen.getByRole("article", { name: "정문 미완료" })).toBeInTheDocument();
+    await screen.findByText("최신 점검 목록을 불러오지 못했습니다. 이전 목록을 표시합니다.");
+    second.unmount();
+    status = 403;
+    const third = render(<GuardWorkPage />);
+    expect(screen.getByRole("article", { name: "정문 미완료" })).toBeInTheDocument();
+    await screen.findByText("현장 점검 목록을 불러오지 못했습니다.");
+    expect(screen.queryByRole("article", { name: "정문 미완료" })).not.toBeInTheDocument();
+    third.unmount();
+    status = 200;
+    render(<GuardWorkPage />);
+    await screen.findByRole("article", { name: "정문 미완료" });
+    act(() => clearStoredGuardSession());
+    expect(screen.queryByRole("article", { name: "정문 미완료" })).not.toBeInTheDocument();
+  });
+
+  it("does not display another worksite's cached list or accept its late response", async () => {
+    let finish: (response: Response) => void = () => {};
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("work-1")
+      ? pending
+      : Response.json({ sites: [{ id: "site-2", worksite_id: "work-2", name: "새 근무지" }], logs: [] })));
+    render(<GuardWorkPage />);
+    act(() => writeStoredGuardSession({ employee: { id: "emp-1", name: "홍길동" }, worksite: { id: "work-2" } }));
+    await screen.findByRole("article", { name: "새 근무지 미완료" });
+    await act(async () => finish(Response.json({ sites: [{ id: "site-1", worksite_id: "work-1", name: "이전 근무지" }], logs: [] })));
+    expect(screen.queryByRole("article", { name: "이전 근무지 미완료" })).not.toBeInTheDocument();
   });
 
   it("renders the Figma checkpoint layout and standardizes every Frame 60 label", async () => {

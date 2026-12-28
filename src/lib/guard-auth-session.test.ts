@@ -5,6 +5,7 @@ import {
   GuardAuthenticationError,
   GuardAuthorizationError,
   createGuardAuthSession,
+  cleanupExpiredGuardAuthSessions,
   renewGuardAuthSessionAfterClockIn,
   requireGuardEmployee,
   requireGuardSessionEmployee,
@@ -61,6 +62,13 @@ describe("server guard sessions", () => {
     expect(result.setCookie).toContain("SameSite=Lax");
     expect(result.setCookie).toContain(result.token);
     expect(insert.mock.calls[0]?.[0].token_hash).not.toBe(result.token);
+    expect(or).not.toHaveBeenCalled();
+  });
+
+  it("cleans only expired or revoked sessions in a separate operation", async () => {
+    await cleanupExpiredGuardAuthSessions();
+    expect(or).toHaveBeenCalledWith(expect.stringMatching(/^expires_at\.lte\..*,revoked_at\.not\.is\.null$/));
+    expect(insert).not.toHaveBeenCalled();
   });
 
   it("rejects missing and mismatched identities", async () => {

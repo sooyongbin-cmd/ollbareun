@@ -41,11 +41,6 @@ function readCookie(request: Request) {
 export async function createGuardAuthSession(employeeId: string) {
   const token = randomBytes(32).toString("base64url");
   const admin = getSupabaseAdmin();
-  const { error: cleanupError } = await admin
-    .from("guard_auth_sessions")
-    .delete()
-    .or(`expires_at.lte.${new Date().toISOString()},revoked_at.not.is.null`);
-  if (cleanupError) throw new Error(cleanupError.message || "만료된 근무자 세션을 정리하지 못했습니다.");
   const { error } = await admin.from("guard_auth_sessions").insert({
     employee_id: employeeId,
     token_hash: hashToken(token),
@@ -53,6 +48,16 @@ export async function createGuardAuthSession(employeeId: string) {
   });
   if (error) throw new Error(error.message || "근무자 세션을 생성하지 못했습니다.");
   return { token, setCookie: cookie(token, SESSION_TTL_SECONDS) };
+}
+
+// Cleanup is housekeeping: expired/revoked sessions are already rejected by
+// every authenticated request. Do not put this delete on the login critical path.
+export async function cleanupExpiredGuardAuthSessions() {
+  const { error } = await getSupabaseAdmin()
+    .from("guard_auth_sessions")
+    .delete()
+    .or(`expires_at.lte.${new Date().toISOString()},revoked_at.not.is.null`);
+  if (error) throw new Error("만료된 근무자 세션을 정리하지 못했습니다.");
 }
 
 // Only call after a successful, server-authorized worker clock-in.

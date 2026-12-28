@@ -5,6 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import ProcessingModal from "@/components/modals/processing-modal";
 import {
   clearStoredGuardSession,
+  consumeFreshGuardLogin,
+  hasFreshGuardLogin,
   readStoredGuardSession,
   writeStoredGuardSession,
 } from "../guard-session-storage";
@@ -19,7 +21,9 @@ export default function GuardSessionGate() {
 
 function SessionCheck({ showProgress, onValidated }: { showProgress: boolean; onValidated: (validated: boolean) => void }) {
   const router = useRouter();
-  const [pending, setPending] = useState(true);
+  // Fresh server-authenticated login data can paint immediately; an app
+  // reload or a deep link has no in-memory hint and still blocks validation.
+  const [pending, setPending] = useState(() => !hasFreshGuardLogin());
 
   useEffect(() => {
     const storedSession = readStoredGuardSession<{
@@ -35,6 +39,7 @@ function SessionCheck({ showProgress, onValidated }: { showProgress: boolean; on
 
     const durableSession = storedSession;
     let active = true;
+    consumeFreshGuardLogin();
 
     function stillCurrentSession() {
       const current = readStoredGuardSession();

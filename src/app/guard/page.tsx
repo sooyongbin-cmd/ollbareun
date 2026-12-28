@@ -246,7 +246,7 @@ export default function GuardPage() {
       setSavedGuardName(session.employee.name);
       setGuardLoginProgress("로그인 정보를 저장하고 있습니다.");
       writeStoredGuardName(session.employee.name);
-      writeStoredGuardSession(session);
+      writeStoredGuardSession(session, { newLogin: true });
       setGuardLoginProgress("메인 화면으로 이동합니다.");
       router.push("/guard/main");
     } catch (authError) {

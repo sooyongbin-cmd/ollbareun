@@ -1,7 +1,7 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GuardSessionGate from "./guard-session-gate";
-import { clearStoredGuardSession } from "../guard-session-storage";
+import { clearStoredGuardSession, writeStoredGuardSession } from "../guard-session-storage";
 
 const replace = vi.fn();
 const router = { replace };
@@ -16,8 +16,29 @@ describe("GuardSessionGate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     pathname = "/guard/main";
+    clearStoredGuardSession();
     window.localStorage.clear();
     window.sessionStorage.clear();
+  });
+
+  it("does not block the fresh login snapshot while validating it in the background, and still redirects on denial", async () => {
+    writeStoredGuardSession({ employee: { id: "employee-1" } }, { newLogin: true });
+    const deferred: { resolve?: (response: Response) => void } = {};
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { deferred.resolve = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const view = render(<GuardSessionGate />);
+    expect(view.queryByText("처리중...")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith("/api/guard/session");
+    await act(async () => { deferred.resolve?.(new Response(null, { status: 403 })); });
+    expect(replace).toHaveBeenCalledWith("/guard");
+    expect(window.localStorage.getItem("ollbareun.guard.session")).toBeNull();
+  });
+
+  it("does not trust a localStorage imitation of the fresh login marker", () => {
+    window.localStorage.setItem("ollbareun.guard.session", JSON.stringify({ employee: { id: "employee-1" }, freshLogin: true }));
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    const view = render(<GuardSessionGate />);
+    expect(view.getByText("처리중...")).toBeInTheDocument();
   });
 
   it("keeps and refreshes an active durable session", async () => {

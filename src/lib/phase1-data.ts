@@ -971,30 +971,32 @@ export async function loadGuardSessionByEmployee(employee: EmployeeRow) {
   }));
   const selectedSchedule = selectGuardWorkSchedule(scheduledAttendances);
 
-  let selectedAssignment: AssignmentRow | null = null;
-  if (selectedSchedule) {
-    const selectedDateIsCovered = Boolean(
-      assignment
-      && assignment.worksite_id === selectedSchedule.worksite_id
-      && assignment.start_date <= selectedSchedule.work_date
-      && assignment.end_date >= selectedSchedule.work_date,
-    );
-    if (selectedDateIsCovered) {
-      selectedAssignment = assignment as AssignmentRow;
-    } else {
-      const selectedAssignmentResult = await supabase
-        .from("work_assignments")
-        .select("*")
+  const selectedDateIsCovered = Boolean(
+    selectedSchedule
+    && assignment
+    && assignment.worksite_id === selectedSchedule.worksite_id
+    && assignment.start_date <= selectedSchedule.work_date
+    && assignment.end_date >= selectedSchedule.work_date,
+  );
+  const selectedWorksiteId = selectedSchedule?.worksite_id ?? assignment?.worksite_id ?? null;
+  // Once the selected schedule is known, the historical assignment lookup and
+  // the worksite lookup are independent.
+  const [selectedAssignmentResult, worksiteResult] = await Promise.all([
+    selectedSchedule && !selectedDateIsCovered
+      ? supabase.from("work_assignments").select("*")
         .eq("employee_id", employee.id)
         .eq("worksite_id", selectedSchedule.worksite_id)
         .lte("start_date", selectedSchedule.work_date)
         .gte("end_date", selectedSchedule.work_date)
-        .maybeSingle();
-      throwIfError(selectedAssignmentResult.error);
-      selectedAssignment = selectedAssignmentResult.data as AssignmentRow | null;
-    }
-  }
-
+        .maybeSingle()
+      : { data: selectedDateIsCovered ? assignment : null, error: null },
+    selectedWorksiteId
+      ? supabase.from("worksites").select("*").eq("id", selectedWorksiteId).maybeSingle()
+      : { data: null, error: null },
+  ]);
+  throwIfError(selectedAssignmentResult.error);
+  throwIfError(worksiteResult.error);
+  const selectedAssignment = selectedAssignmentResult.data as AssignmentRow | null;
   const sessionAssignment = selectedSchedule ? selectedAssignment ?? assignment as AssignmentRow | null : assignment as AssignmentRow | null;
   const attendance = selectedSchedule
     ? candidateAttendances.find((row) => row.id === selectedSchedule.id) ?? null
@@ -1003,11 +1005,6 @@ export async function loadGuardSessionByEmployee(employee: EmployeeRow) {
     (selectedAssignment || assignment) &&
     (!selectedSchedule || selectedSchedule.intime_status === "3"),
   );
-  const selectedWorksiteId = selectedSchedule?.worksite_id ?? assignment?.worksite_id ?? null;
-  const worksiteResult = selectedWorksiteId
-    ? await supabase.from("worksites").select("*").eq("id", selectedWorksiteId).maybeSingle()
-    : { data: null, error: null };
-  throwIfError(worksiteResult.error);
 
   return {
     employee: employee as EmployeeRow,

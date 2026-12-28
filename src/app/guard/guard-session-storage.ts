@@ -1,6 +1,10 @@
 export const guardSessionStorageKey = "ollbareun.guard.session";
 
 const guardSessionChangedEvent = "ollbareun.guard.session.changed";
+const freshLoginTTL = 15_000;
+// A fresh login is a one-time, in-memory hint from a successful server
+// response. It is never written to localStorage or used as authorization.
+let freshLogin: { employeeId: string; createdAt: string; expiresAt: number } | null = null;
 
 type StoredGuardSession = {
   employee?: {
@@ -84,6 +88,7 @@ function isMissingSessionTimestamp(session: StoredGuardSession) {
 }
 
 export function clearStoredGuardSession() {
+  freshLogin = null;
   if (!isBrowser()) {
     return;
   }
@@ -138,7 +143,18 @@ export function hasActiveStoredGuardSession(options: { touch?: boolean } = {}) {
   return readStoredGuardSession(options) !== null;
 }
 
-export function writeStoredGuardSession<T extends StoredGuardSession>(session: T) {
+export function hasFreshGuardLogin() {
+  if (!freshLogin || freshLogin.expiresAt <= Date.now()) return false;
+  const session = readStoredGuardSession();
+  return Boolean(session && freshLogin.employeeId === session.employee?.id
+    && freshLogin.createdAt === session.createdAt);
+}
+
+export function consumeFreshGuardLogin() {
+  freshLogin = null;
+}
+
+export function writeStoredGuardSession<T extends StoredGuardSession>(session: T, options: { newLogin?: boolean } = {}) {
   if (!isBrowser()) {
     return;
   }
@@ -147,11 +163,16 @@ export function writeStoredGuardSession<T extends StoredGuardSession>(session: T
   const existing = readStoredGuardSession();
   const nextSession = {
     ...session,
-    createdAt: typeof existing?.createdAt === "string" ? existing.createdAt : nowIso,
+    createdAt: !options.newLogin && typeof existing?.createdAt === "string" ? existing.createdAt : nowIso,
     lastActiveAt: nowIso,
   };
 
-  setStorageItem(window.localStorage, guardSessionStorageKey, JSON.stringify(nextSession));
+  const saved = setStorageItem(window.localStorage, guardSessionStorageKey, JSON.stringify(nextSession));
+  if (options.newLogin) {
+    freshLogin = saved && hasEmployeeId(nextSession)
+      ? { employeeId: nextSession.employee.id, createdAt: nextSession.createdAt, expiresAt: Date.now() + freshLoginTTL }
+      : null;
+  }
   removeStorageItem(window.sessionStorage, guardSessionStorageKey);
   notifyGuardSessionChanged();
 }

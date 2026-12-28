@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { loadGuardSessionByEmployeeId } from "@/lib/phase1-data";
+import { loadGuardSessionByEmployeeId, type EmployeeRow } from "@/lib/phase1-data";
 
 const COOKIE_NAME = "ollbareun_guard_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
@@ -78,7 +78,9 @@ export async function renewGuardAuthSessionAfterClockIn(request: Request, employ
   return data ? cookie(token, SESSION_TTL_SECONDS) : null;
 }
 
-export async function requireGuardEmployee(request: Request, claimedEmployeeId?: unknown) {
+// Only the session endpoint needs the complete employee row. Other endpoints
+// retain their original four-column identity check.
+async function readAuthorizedGuardEmployee(request: Request, claimedEmployeeId: unknown, fullRow: boolean) {
   const token = readCookie(request);
   if (!token) throw new GuardAuthenticationError();
 
@@ -96,14 +98,20 @@ export async function requireGuardEmployee(request: Request, claimedEmployeeId?:
     throw new GuardAuthorizationError("로그인한 근무자 정보와 요청 정보가 일치하지 않습니다.");
   }
 
-  const { data: employee, error: employeeError } = await admin
-    .from("employees")
-    .select("id,name,role,is_retired")
-    .eq("id", session.employee_id)
-    .maybeSingle();
+  const { data: employee, error: employeeError } = fullRow
+    ? await admin.from("employees").select("*").eq("id", session.employee_id).maybeSingle()
+    : await admin.from("employees").select("id,name,role,is_retired").eq("id", session.employee_id).maybeSingle();
   if (employeeError) throw new Error(employeeError.message || "근무자 상태를 확인하지 못했습니다.");
   if (!employee || employee.is_retired) throw new GuardAuthorizationError("퇴직 처리된 계정은 이용할 수 없습니다.");
-  return employee as { id: string; name: string; role: string; is_retired: boolean };
+  return employee;
+}
+
+export async function requireGuardEmployee(request: Request, claimedEmployeeId?: unknown) {
+  return await readAuthorizedGuardEmployee(request, claimedEmployeeId, false) as Pick<EmployeeRow, "id" | "name" | "role" | "is_retired">;
+}
+
+export async function requireGuardSessionEmployee(request: Request) {
+  return await readAuthorizedGuardEmployee(request, undefined, true) as EmployeeRow;
 }
 
 export async function requireGuardWorksite(request: Request, claimedEmployeeId?: unknown) {

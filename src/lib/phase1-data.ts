@@ -931,30 +931,44 @@ export async function authenticateGuard(input: { name: unknown; phone: unknown }
   return loadGuardSessionByEmployee(employee as EmployeeRow);
 }
 
-async function loadGuardSessionByEmployee(employee: EmployeeRow) {
+export async function loadGuardSessionByEmployee(employee: EmployeeRow) {
   const supabase = getSupabaseAdmin();
   const today = todayDate();
-  const { data: assignment, error: assignmentError } = await supabase
-    .from("work_assignments")
-    .select("*")
-    .eq("employee_id", employee.id)
-    .lte("start_date", today)
-    .gte("end_date", today)
-    .maybeSingle();
-
-  throwIfError(assignmentError);
-
   const dayStart = new Date(`${today}T00:00:00+09:00`);
   const tomorrowStart = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
-  const scheduledAttendanceResult = await supabase
-    .from("work_record")
-    .select("id,employee_id,worksite_id,work_date,intime,outtime,work_intime,work_outtime,intime_status")
-    .eq("employee_id", employee.id)
-    .or(`work_date.eq.${today},and(outtime.gte.${dayStart.toISOString()},outtime.lt.${tomorrowStart.toISOString()})`)
-    .order("work_date", { ascending: true });
-
+  // The assignment and candidate work records are independent. Keep the full
+  // row for the selected attendance (existing response contract), but project
+  // the same narrow scheduledAttendances shape for all candidate records.
+  const [assignmentResult, scheduledAttendanceResult] = await Promise.all([
+    supabase
+      .from("work_assignments")
+      .select("*")
+      .eq("employee_id", employee.id)
+      .lte("start_date", today)
+      .gte("end_date", today)
+      .maybeSingle(),
+    supabase
+      .from("work_record")
+      .select("*")
+      .eq("employee_id", employee.id)
+      .or(`work_date.eq.${today},and(outtime.gte.${dayStart.toISOString()},outtime.lt.${tomorrowStart.toISOString()})`)
+      .order("work_date", { ascending: true }),
+  ]);
+  throwIfError(assignmentResult.error);
   throwIfError(scheduledAttendanceResult.error);
-  const scheduledAttendances = (scheduledAttendanceResult.data ?? []) as ScheduledAttendanceRow[];
+  const assignment = assignmentResult.data;
+  const candidateAttendances = (scheduledAttendanceResult.data ?? []) as AttendanceRow[];
+  const scheduledAttendances = candidateAttendances.map((row): ScheduledAttendanceRow => ({
+    id: row.id,
+    employee_id: row.employee_id,
+    worksite_id: row.worksite_id,
+    work_date: row.work_date,
+    intime: row.intime,
+    outtime: row.outtime,
+    work_intime: row.work_intime,
+    work_outtime: row.work_outtime,
+    intime_status: row.intime_status,
+  }));
   const selectedSchedule = selectGuardWorkSchedule(scheduledAttendances);
 
   let selectedAssignment: AssignmentRow | null = null;
@@ -983,7 +997,7 @@ async function loadGuardSessionByEmployee(employee: EmployeeRow) {
 
   const sessionAssignment = selectedSchedule ? selectedAssignment ?? assignment as AssignmentRow | null : assignment as AssignmentRow | null;
   const attendance = selectedSchedule
-    ? await findAttendanceByWorkDate(supabase, employee.id, selectedSchedule.work_date)
+    ? candidateAttendances.find((row) => row.id === selectedSchedule.id) ?? null
     : null;
   const isDayOff = Boolean(
     (selectedAssignment || assignment) &&
@@ -1028,18 +1042,6 @@ async function findOpenAttendanceByWorkDate(supabase: SupabaseClient, employeeId
     .eq("work_date", workDate)
     .not("work_intime", "is", null)
     .is("work_outtime", null)
-    .maybeSingle();
-
-  throwIfError(error);
-  return data as AttendanceRow | null;
-}
-
-async function findAttendanceByWorkDate(supabase: SupabaseClient, employeeId: string, workDate: string) {
-  const { data, error } = await supabase
-    .from("work_record")
-    .select("*")
-    .eq("employee_id", employeeId)
-    .eq("work_date", workDate)
     .maybeSingle();
 
   throwIfError(error);

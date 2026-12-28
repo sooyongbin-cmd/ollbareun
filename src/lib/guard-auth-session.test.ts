@@ -7,6 +7,7 @@ import {
   createGuardAuthSession,
   renewGuardAuthSessionAfterClockIn,
   requireGuardEmployee,
+  requireGuardSessionEmployee,
   revokeGuardAuthSession,
 } from "./guard-auth-session";
 
@@ -81,6 +82,28 @@ describe("server guard sessions", () => {
       "employee-1",
     )).resolves.toMatchObject({ id: "employee-1", role: "경비원" });
     expect(eq).toHaveBeenCalledWith("token_hash", expect.stringMatching(/^[0-9a-f]{64}$/));
+    expect(select).toHaveBeenCalledWith("id,name,role,is_retired");
+  });
+
+  it("loads the full active employee row once for refreshing the session", async () => {
+    const employee = { id: "employee-1", name: "홍길동", role: "경비원", is_retired: false, work_style: "1" };
+    maybeSingle
+      .mockResolvedValueOnce({ data: { employee_id: employee.id }, error: null })
+      .mockResolvedValueOnce({ data: employee, error: null });
+    await expect(requireGuardSessionEmployee(
+      new Request("https://example.test/api", { headers: { Cookie: "ollbareun_guard_session=token" } }),
+    )).resolves.toEqual(employee);
+    expect(select).toHaveBeenCalledWith("*");
+    expect(from.mock.calls.filter(([table]) => table === "employees")).toHaveLength(1);
+  });
+
+  it("rejects retired profiles when refreshing the full session", async () => {
+    maybeSingle
+      .mockResolvedValueOnce({ data: { employee_id: "employee-1" }, error: null })
+      .mockResolvedValueOnce({ data: { id: "employee-1", is_retired: true }, error: null });
+    await expect(requireGuardSessionEmployee(
+      new Request("https://example.test/api", { headers: { Cookie: "ollbareun_guard_session=token" } }),
+    )).rejects.toBeInstanceOf(GuardAuthorizationError);
   });
 
   function mockRenewal(result: { data: { id: string } | null; error: { message: string } | null }) {

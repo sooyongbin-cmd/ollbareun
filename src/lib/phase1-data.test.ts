@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AssignmentOverlapError, authenticateGuard, clockIn, clockOut, createAssignment, createEmployee, deleteAssignment, deleteAssignmentAfterToday, deleteAssignmentIncludingAttendance, deleteWorksite, listAssignmentManagementData, listAssignmentsForEmployee, loadGuardSessionByEmployeeId } from "./phase1-data";
+import { AssignmentOverlapError, authenticateGuard, clockIn, clockOut, createAssignment, createEmployee, deleteAssignment, deleteAssignmentAfterToday, deleteAssignmentIncludingAttendance, deleteWorksite, listAssignmentManagementData, listAssignmentsForEmployee, loadGuardSessionByEmployee, loadGuardSessionByEmployeeId } from "./phase1-data";
 import { getSupabase } from "./supabase";
 import { getSupabaseAdmin } from "./supabase-admin";
 
@@ -68,11 +68,6 @@ describe("guard authentication data rules", () => {
       or: vi.fn().mockReturnThis(),
       order: vi.fn().mockResolvedValue({ data: [scheduledShift], error: null }),
     };
-    const attendanceQuery = {
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: { ...scheduledShift }, error: null }),
-    };
     const worksiteQuery = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
@@ -81,7 +76,7 @@ describe("guard authentication data rules", () => {
         error: null,
       }),
     };
-    const workRecordQueries = [scheduledQuery, attendanceQuery];
+    const workRecordQueries = [scheduledQuery];
     const supabase = {
       from: vi.fn((table: string) => {
         if (table === "employees") return employeeQuery;
@@ -95,9 +90,8 @@ describe("guard authentication data rules", () => {
 
     const result = await loadGuardSessionByEmployeeId("emp-1");
 
-    expect(scheduledQuery.select).toHaveBeenCalledWith(
-      "id,employee_id,worksite_id,work_date,intime,outtime,work_intime,work_outtime,intime_status",
-    );
+    expect(scheduledQuery.select).toHaveBeenCalledWith("*");
+    expect(supabase.from.mock.calls.filter(([table]) => table === "work_record")).toHaveLength(1);
     expect(scheduledQuery.eq).toHaveBeenCalledWith("employee_id", "emp-1");
     expect(scheduledQuery.or).toHaveBeenCalledWith(
       "work_date.eq.2026-05-26,and(outtime.gte.2026-05-25T15:00:00.000Z,outtime.lt.2026-05-26T15:00:00.000Z)",
@@ -108,6 +102,36 @@ describe("guard authentication data rules", () => {
       scheduledAttendances: [scheduledShift],
       worksite: { id: "site-1", name: "본사" },
     });
+  });
+
+  it("starts assignment and scheduled-record reads concurrently using an already authenticated employee", async () => {
+    const deferred: { resolve?: (value: { data: null; error: null }) => void } = {};
+    const assignmentQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      lte: vi.fn().mockReturnThis(),
+      gte: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn(() => new Promise<{ data: null; error: null }>((resolve) => { deferred.resolve = resolve; })),
+    };
+    const schedulesQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      or: vi.fn().mockReturnThis(),
+      order: vi.fn().mockResolvedValue({ data: [], error: null }),
+    };
+    const supabase = { from: vi.fn((table: string) => {
+      if (table === "work_assignments") return assignmentQuery;
+      if (table === "work_record") return schedulesQuery;
+      throw new Error(`Unexpected table: ${table}`);
+    }) };
+    vi.mocked(getSupabaseAdmin).mockReturnValue(supabase as never);
+    const employee = { id: "emp-1", name: "홍길동", is_retired: false };
+    const pending = loadGuardSessionByEmployee(employee as never);
+    // Both reads start even before assignment lookup completes.
+    expect(schedulesQuery.order).toHaveBeenCalled();
+    deferred.resolve?.({ data: null, error: null });
+    await expect(pending).resolves.toMatchObject({ employee, assignment: null, worksite: null, attendance: null, scheduledAttendances: [] });
+    expect(supabase.from).not.toHaveBeenCalledWith("employees");
   });
 
   it("accepts next-day elapsed clock-out input for alternate and night shifts and stores time of day", async () => {
@@ -408,11 +432,6 @@ describe("guard authentication data rules", () => {
       work_intime: "2026-05-25T14:01:00.000Z",
       work_outtime: null,
     };
-    const attendanceQuery = {
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: attendanceRow, error: null }),
-    };
     const scheduledAttendanceQuery = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
@@ -426,6 +445,8 @@ describe("guard authentication data rules", () => {
         outtime: attendanceRow.outtime,
         work_intime: attendanceRow.work_intime,
         work_outtime: attendanceRow.work_outtime,
+        outtime_status: "0",
+        created_at: "2026-05-25T13:00:00.000Z",
       }], error: null }),
     };
     const worksiteQuery = {
@@ -448,20 +469,24 @@ describe("guard authentication data rules", () => {
         .mockReturnValueOnce(employeeQuery)
         .mockReturnValueOnce(assignmentQuery)
         .mockReturnValueOnce(scheduledAttendanceQuery)
-        .mockReturnValueOnce(attendanceQuery)
         .mockReturnValueOnce(worksiteQuery),
     };
     vi.mocked(getSupabaseAdmin).mockReturnValue(supabase as never);
 
-    await expect(authenticateGuard({ name: "Guard", phone: "010-1234-5678" })).resolves.toMatchObject({
+    const session = await authenticateGuard({ name: "Guard", phone: "010-1234-5678" });
+    expect(session).toMatchObject({
       attendance: {
         id: "attendance-1",
         work_date: "2026-05-25",
         work_outtime: null,
+        outtime_status: "0",
+        created_at: "2026-05-25T13:00:00.000Z",
       },
     });
+    expect(session.scheduledAttendances[0]).not.toHaveProperty("outtime_status");
+    expect(session.scheduledAttendances[0]).not.toHaveProperty("created_at");
     expect(scheduledAttendanceQuery.or).toHaveBeenCalled();
-    expect(attendanceQuery.eq).toHaveBeenCalledWith("work_date", "2026-05-25");
+    expect(supabase.from.mock.calls.filter(([table]) => table === "work_record")).toHaveLength(1);
   });
 
   it("rejects overlapping assignment periods for the same employee", async () => {

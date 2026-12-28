@@ -11,19 +11,24 @@ import {
 
 export default function GuardSessionGate() {
   const isHome = usePathname() === "/guard/main";
-  return <SessionCheck key={isHome ? "home" : "detail"} showProgress={isHome} />;
+  // The layout persists during in-app navigation. Only the first validated
+  // session is blocking on HOME; later returns refresh the durable snapshot.
+  const [hasValidatedSession, setHasValidatedSession] = useState(false);
+  return <SessionCheck key={isHome ? "home" : "detail"} showProgress={isHome && !hasValidatedSession} onValidated={setHasValidatedSession} />;
 }
 
-function SessionCheck({ showProgress }: { showProgress: boolean }) {
+function SessionCheck({ showProgress, onValidated }: { showProgress: boolean; onValidated: (validated: boolean) => void }) {
   const router = useRouter();
   const [pending, setPending] = useState(true);
 
   useEffect(() => {
     const storedSession = readStoredGuardSession<{
       employee: { id: string };
+      createdAt?: string;
     }>({ touch: true });
 
     if (!storedSession) {
+      onValidated(false);
       router.replace("/guard");
       return;
     }
@@ -31,13 +36,20 @@ function SessionCheck({ showProgress }: { showProgress: boolean }) {
     const durableSession = storedSession;
     let active = true;
 
+    function stillCurrentSession() {
+      const current = readStoredGuardSession();
+      return active && current?.employee?.id === durableSession.employee.id
+        && current.createdAt === durableSession.createdAt;
+    }
+
     async function validateStoredSession() {
       try {
         const response = await fetch("/api/guard/session");
 
-        if (!active) return;
+        if (!stillCurrentSession()) return;
 
         if (response.status === 401 || response.status === 403 || response.status === 404) {
+          onValidated(false);
           clearStoredGuardSession();
           router.replace("/guard");
           return;
@@ -50,11 +62,12 @@ function SessionCheck({ showProgress }: { showProgress: boolean }) {
         const payload = (await response.json()) as {
           session?: Record<string, unknown>;
         };
-        if (active && payload.session) {
+        if (stillCurrentSession() && payload.session) {
           writeStoredGuardSession({
             ...durableSession,
             ...payload.session,
           });
+          onValidated(true);
         }
       } catch {
         // Preserve the durable session during temporary network failures.
@@ -68,7 +81,7 @@ function SessionCheck({ showProgress }: { showProgress: boolean }) {
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [router, onValidated]);
 
   return showProgress && pending ? <ProcessingModal isOpen message="처리중..." /> : null;
 }

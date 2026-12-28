@@ -1,10 +1,10 @@
-import { guardAuthErrorStatus, requireGuardEmployee } from "@/lib/guard-auth-session";
-import { loadGuardSessionByEmployeeId } from "@/lib/phase1-data";
+import { guardAuthErrorStatus, requireGuardSessionEmployee } from "@/lib/guard-auth-session";
+import { loadGuardSessionByEmployee } from "@/lib/phase1-data";
 
 export async function GET(request: Request) {
   try {
-    const employee = await requireGuardEmployee(request);
-    const session = await loadGuardSessionByEmployeeId(employee.id);
+    const employee = await requireGuardSessionEmployee(request);
+    const session = await loadGuardSessionByEmployee(employee);
     return Response.json({ session });
   } catch (error) {
     return Response.json(

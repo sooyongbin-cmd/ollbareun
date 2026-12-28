@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { attendanceEducationStatus, currentEducationStatus, educationStatusForWorkDate, loadEducationDays, markEducationCompletion, parseEducationFilters, readAllEducationRows } from "./education-completions";
+import { attendanceEducationStatus, currentEducationStatus, educationStatusForWorkDate, guardEducationListForWorkDate, loadEducationDays, markEducationCompletion, parseEducationFilters, readAllEducationRows } from "./education-completions";
 import { educationToday, educationPeriodStart, requireEducationType } from "./education-periods";
 import { saveAttendance } from "./attendance";
 
@@ -111,6 +111,36 @@ describe("period education", () => {
     expect(Object.fromEntries(guardRows.map((row) => [row.resource_id, row.is_completed])))
       .toEqual(Object.fromEntries(items.map((item) => [item.resourceId, item.isCompleted])));
   });
+  it("loads one active resources query and period-filtered completion query for the guard list", async () => {
+    const workDate = "2026-10-16";
+    const resources = [
+      { id: "daily", title: "일일교육", education_type: "일일" },
+      { id: "month", title: "월간교육", education_type: "월간" },
+      { id: "quarter", title: "분기교육", education_type: "분기" },
+      { id: "half", title: "반기교육", education_type: "반기" },
+      { id: "annual", title: "연간교육", education_type: "기타" },
+    ].map((resource) => ({ ...resource, startdate: "2026-01-01", enddate: "2026-12-31", youtube_link: "https://youtu.be/demo" }));
+    const completions = resources.map((resource, index) => ({
+      ...resource, employee_id: "employee-1", completed_at: null,
+      work_date: ["2026-10-15", "2026-10-01", "2026-09-30", "2026-07-01", "2026-01-01"][index],
+    }));
+    const periodFilter = vi.fn().mockReturnThis();
+    const employeeFilter = vi.fn().mockReturnThis();
+    const supabase = {
+      from: vi.fn((table: string) => ({
+        select: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
+        eq: employeeFilter, gte: vi.fn().mockReturnThis(), lte: vi.fn().mockReturnThis(), or: periodFilter,
+        range: vi.fn().mockResolvedValue({ data: table === "education_resources" ? resources : completions, error: null }),
+      })),
+    };
+    const result = await guardEducationListForWorkDate("employee-1", workDate, supabase as never);
+    expect(supabase.from.mock.calls).toEqual([["education_resources"], ["education_completions"]]);
+    expect(employeeFilter).toHaveBeenCalledWith("employee_id", "employee-1");
+    expect(periodFilter).toHaveBeenCalledWith("and(education_type.eq.일일,work_date.gte.2026-10-16),and(education_type.eq.월간,work_date.gte.2026-10-01),and(education_type.eq.분기,work_date.gte.2026-10-01),and(education_type.eq.반기,work_date.gte.2026-07-01),and(education_type.eq.기타,work_date.gte.2026-01-01)");
+    expect(result.resources.map((resource) => resource.education_type)).toEqual(["daily", "monthly", "quarterly", "semiannual", "other"]);
+    expect(result.completions.map((row) => row.is_completed)).toEqual([false, true, false, true, true]);
+  });
+
   it("creates a completion row with the snapshot title and supplied work date", async () => {
     const today = "2026-05-26";
     const resource = { id: "r", title: "안전교육", education_type: "일일", startdate: "2026-01-01", enddate: "2026-12-31" };

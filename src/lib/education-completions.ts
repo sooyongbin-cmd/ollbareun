@@ -100,7 +100,7 @@ export async function listEducationCompletions(supabase: SupabaseClient = getSup
   return [...current.values()];
 }
 
-async function educationStatusForDate(employeeId: string, date: string, supabase: SupabaseClient) {
+async function educationStatusDataForDate(employeeId: string, date: string, supabase: SupabaseClient, narrowPeriods = false) {
   type Resource = {
     id: string;
     title: string;
@@ -126,10 +126,19 @@ async function educationStatusForDate(employeeId: string, date: string, supabase
       .lte("startdate", date).gte("enddate", date)
       .order("title").order("id").range(from, to)),
     readAllEducationRows<Completion>((from, to) => {
-      const query = supabase.from("education_completions")
+      let query = supabase.from("education_completions")
         .select("id,employee_id,title,work_date,education_type,completed_at")
         .eq("employee_id", employeeId);
-      // Non-daily education remains valid for its period, not just the day it was completed.
+      // All filters are composed from validated dates and fixed category names.
+      // Exclude historical daily/monthly rows outside their applicable periods.
+      if (narrowPeriods) {
+        const periods = educationTypes.map((type) => {
+          const start = type === "other" ? yearStart : educationPeriodStart(type, date);
+          return `and(education_type.eq.${koreanEducationTypeByType[type]},work_date.gte.${start})`;
+        });
+        query = query.or(periods.join(","));
+      }
+      // Keep the final snapshot and period checks below, independent of DB filtering.
       return query.gte("work_date", yearStart).lte("work_date", date).order("work_date", { ascending: false }).order("completed_at", { ascending: false }).order("id").range(from, to);
     }),
   ]);
@@ -156,7 +165,7 @@ async function educationStatusForDate(employeeId: string, date: string, supabase
     }
   }
 
-  return resources.flatMap((resource): EducationCompletionRow[] => {
+  const completionsByResource = resources.flatMap((resource): EducationCompletionRow[] => {
     const educationType = educationTypeByKoreanName[resource.education_type];
     if (!educationType || !isEducationResourceForDate(resource, date)) return [];
     const completion = latestCompletionByResource.get(resource.id);
@@ -173,6 +182,29 @@ async function educationStatusForDate(employeeId: string, date: string, supabase
       completed_at: completion?.completed_at ?? null,
     }];
   });
+
+  return {
+    resources: resources.flatMap((resource) => {
+      const educationType = educationTypeByKoreanName[resource.education_type];
+      if (!educationType || !isEducationResourceForDate(resource, date)) return [];
+      return [{ ...resource, education_type: educationType }];
+    }),
+    completions: completionsByResource,
+  };
+}
+
+async function educationStatusForDate(employeeId: string, date: string, supabase: SupabaseClient) {
+  return (await educationStatusDataForDate(employeeId, date, supabase)).completions;
+}
+
+// Guard screen only: resources and completion state share one resource read.
+export async function guardEducationListForWorkDate(employeeId: string, workDate: string, supabase = getSupabaseAdmin()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)
+    || !Number.isFinite(Date.parse(workDate))
+    || new Date(workDate).toISOString().slice(0, 10) !== workDate) {
+    throw new Error("출근 날짜를 확인할 수 없습니다.");
+  }
+  return educationStatusDataForDate(employeeId, workDate, supabase, true);
 }
 
 export async function currentEducationStatus(employeeId: string, supabase = getSupabaseAdmin()) {

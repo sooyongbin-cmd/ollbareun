@@ -76,7 +76,7 @@ describe("guard safety education page", () => {
     window.sessionStorage.setItem("ollbareun.guard.session", JSON.stringify({ employee: { id: "employee-1" }, attendance: { work_date: "2026-05-26", work_intime: "2026-05-26T00:00:00Z", work_outtime: null } }));
     render(<GuardSafetyEducationPage />);
     await screen.findByText(`${fireTitle} (일일)`);
-    expect(fetch).toHaveBeenCalledWith("/api/education/resources?workDate=2026-05-26");
+    expect(fetch).toHaveBeenCalledWith("/api/guard/education/list?workDate=2026-05-26");
     expect(screen.getByText(/출근일 2026-05-26 기준/)).toBeInTheDocument();
   });
   it("filters by attendance date and orders all categories", async () => {
@@ -87,7 +87,7 @@ describe("guard safety education page", () => {
       { id: "month", title: "월별교재", education_type: "monthly" },
       { id: "day", title: "일일교재", education_type: "daily" },
     ].map((row) => ({ ...row, startdate: "2026-05-26", enddate: "2026-05-26", youtube_link: "https://youtu.be/test" }));
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input).includes("/api/education/resources")
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input).includes("/api/guard/education/list")
       ? Response.json({ resources: [...rows, { ...rows[0], id: "expired", title: "지난교재", enddate: "2026-05-25" }, { ...rows[0], id: "future", title: "다음교재", startdate: "2026-05-27", enddate: "2026-05-31" }] })
       : Response.json({ completions: [] }));
     vi.stubGlobal("fetch", fetchMock);
@@ -97,7 +97,7 @@ describe("guard safety education page", () => {
       "일일교재 (일일)미이수", "월별교재 (월별)미이수", "분기교재 (분기)미이수", "반기교재 (반기)미이수", "기타교재 (연간)미이수",
     ]);
     expect(screen.queryByText(/지난교재|다음교재/)).not.toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith("/api/education/resources?workDate=2026-05-26");
+    expect(fetchMock).toHaveBeenCalledWith("/api/guard/education/list?workDate=2026-05-26");
   });
   beforeEach(() => {
     window.history.replaceState({}, "", "/guard/main/safety?workDate=2026-05-26");
@@ -120,8 +120,9 @@ describe("guard safety education page", () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
 
-        if (url.split("?")[0].endsWith("/api/education/resources")) {
+        if (url.split("?")[0].endsWith("/api/guard/education/list")) {
           return Response.json({
+            completions: completionRows,
             resources: [
               {
                 id: "resource-1",
@@ -140,9 +141,7 @@ describe("guard safety education page", () => {
         }
 
         if (url.includes("/api/education/completions")) {
-          if (init?.method !== "POST") {
-            return Response.json({ completions: completionRows });
-          }
+          expect(init?.method).toBe("POST");
 
           const body = JSON.parse(String(init?.body));
           expect(body).toEqual({
@@ -174,8 +173,30 @@ describe("guard safety education page", () => {
     expect(screen.getByRole("button", { name: `${patrolTitle} (일일)` })).toBeInTheDocument();
     expect(screen.getByText("0/2 완료 (0%)")).toBeInTheDocument();
     expect(screen.getAllByText("미이수")).toHaveLength(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "https://www.youtube.com/watch?v=fireSafety" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "https://youtu.be/patrolSafety" })).not.toBeInTheDocument();
+  });
+
+  it("loads the YouTube SDK only when a video is selected and reuses it on reopen", async () => {
+    document.getElementById("youtube-iframe-api")?.remove();
+    vi.stubGlobal("YT", undefined);
+    render(<GuardSafetyEducationPage />);
+    const button = await screen.findByRole("button", { name: `${fireTitle} (일일)` });
+    expect(document.getElementById("youtube-iframe-api")).toBeNull();
+    fireEvent.click(button);
+    const script = document.getElementById("youtube-iframe-api");
+    expect(script).not.toBeNull();
+    const iframe = await screen.findByTitle(fireTitle);
+    fireEvent.load(iframe);
+    expect(playerInstances).toHaveLength(0);
+    vi.stubGlobal("YT", { Player: MockYoutubePlayer });
+    window.onYouTubeIframeAPIReady?.();
+    await waitFor(() => expect(playerInstances).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(button);
+    expect(document.getElementById("youtube-iframe-api")).toBe(script);
+    script?.remove();
   });
 
   it("opens the selected education video without adding a title inside the video region", async () => {

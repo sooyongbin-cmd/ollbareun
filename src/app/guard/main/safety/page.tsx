@@ -201,26 +201,22 @@ export default function GuardSafetyEducationPage() {
     async function loadResources() {
       try {
         const employeeId = readGuardEmployeeId();
-        const params = new URLSearchParams({ view: "current", workDate });
-        const [resourcesResponse, completionsResponse] = await Promise.all([
-          fetch(`/api/education/resources?${new URLSearchParams({ workDate }).toString()}`),
-          employeeId ? fetch(`/api/education/completions?${params.toString()}`) : Promise.resolve(null),
-        ]);
-        const resourcesPayload = await resourcesResponse.json();
-        const completionsPayload = completionsResponse ? await completionsResponse.json() : { completions: [] };
-
-        if (!resourcesResponse.ok) {
-          throw new Error(resourcesPayload.error ?? "안전교육 목록을 불러오지 못했습니다.");
+        if (!employeeId) throw new Error("경비원 정보를 찾을 수 없습니다.");
+        const response = await fetch(`/api/guard/education/list?${new URLSearchParams({ workDate }).toString()}`);
+        const payload = await response.json();
+        if (!response.ok) {
+          throw new Error(payload.error ?? "안전교육 목록을 불러오지 못했습니다.");
         }
-        if (completionsResponse && !completionsResponse.ok) {
-          throw new Error(completionsPayload.error ?? "교육이수 목록을 불러오지 못했습니다.");
+        const completionRows = (payload.completions ?? []) as EducationCompletionRow[];
+        if (completionRows.some((completion) => completion.employee_id !== employeeId)) {
+          throw new Error("로그인한 근무자 정보를 다시 확인해 주세요.");
         }
 
         if (!ignore) {
-          const nextResources = ((resourcesPayload.resources ?? []) as EducationResourceRow[])
+          const nextResources = ((payload.resources ?? []) as EducationResourceRow[])
             .filter((resource) => isEducationResourceForDate(resource, workDate));
           const nextCompletedResourceIds = new Set(
-            ((completionsPayload.completions ?? []) as EducationCompletionRow[])
+            completionRows
               .filter((completion) => completion.employee_id === employeeId && completion.is_completed)
               .map((completion) => completion.resource_id),
           );
@@ -248,28 +244,41 @@ export default function GuardSafetyEducationPage() {
     };
   }, [refreshVersion, workDate]);
 
+  const hasSelectedResource = selectedResource !== null;
   useEffect(() => {
-    if (typeof window === "undefined" || window.YT?.Player) {
+    if (!hasSelectedResource) return;
+    if (window.YT?.Player) {
+      setPlayerReady(true);
       return;
     }
 
-    const existingScript = document.getElementById(youtubeApiScriptId);
+    let script = document.getElementById(youtubeApiScriptId) as HTMLScriptElement | null;
     const previousReady = window.onYouTubeIframeAPIReady;
-
-    window.onYouTubeIframeAPIReady = () => {
+    const ready = () => {
       previousReady?.();
       setPlayerReady(true);
     };
+    const onError = () => setCompletionError("유튜브 플레이어를 불러오지 못했습니다.");
+    window.onYouTubeIframeAPIReady = ready;
 
-    if (!existingScript) {
-      const script = document.createElement("script");
+    if (!script) {
+      script = document.createElement("script");
       script.id = youtubeApiScriptId;
       script.src = "https://www.youtube.com/iframe_api";
       script.async = true;
-      script.onerror = () => setCompletionError("유튜브 플레이어를 불러오지 못했습니다.");
+      // Remove a failed script even if the dialog was closed while loading.
+      script.addEventListener("error", () => script?.remove(), { once: true });
+      script.addEventListener("error", onError);
       document.body.appendChild(script);
+    } else {
+      script.addEventListener("error", onError);
     }
-  }, []);
+
+    return () => {
+      script?.removeEventListener("error", onError);
+      if (window.onYouTubeIframeAPIReady === ready) window.onYouTubeIframeAPIReady = previousReady;
+    };
+  }, [hasSelectedResource]);
 
   const sortedResources = useMemo(
     () =>

@@ -235,6 +235,7 @@ function getAttendanceStatusCopy({
 export default function GuardAttendancePage() {
   const router = useRouter();
   const processingRef = useRef(false);
+  const earlyCheckoutCancelRef = useRef<HTMLButtonElement>(null);
   const [process, setProcess] = useState<{
     action: "출근" | "퇴근";
     status: "early-confirm" | "processing" | "success" | "error";
@@ -589,6 +590,12 @@ export default function GuardAttendancePage() {
         <DialogContent
           className="guard-attendance-dialog"
           showCloseButton={false}
+          onOpenAutoFocus={(event) => {
+            if (process?.status === "early-confirm" && earlyCheckoutCancelRef.current) {
+              event.preventDefault();
+              earlyCheckoutCancelRef.current.focus();
+            }
+          }}
           onEscapeKeyDown={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
         >
@@ -621,15 +628,6 @@ export default function GuardAttendancePage() {
           </DialogDescription>
           {process?.status === "error" ? <p className="guard-attendance-dialog-error" role="alert">{process.error}</p> : null}
           <DialogFooter className={`guard-attendance-dialog-footer${process?.status === "early-confirm" ? " is-early-confirm" : ""}`}>
-            {process?.status === "early-confirm" ? (
-              <button
-                className="guard-attendance-dialog-confirm is-cancel"
-                type="button"
-                onClick={handleEarlyCheckoutCancel}
-              >
-                취소
-              </button>
-            ) : null}
             <button
               className="guard-attendance-dialog-confirm"
               disabled={isProcessing}
@@ -638,6 +636,16 @@ export default function GuardAttendancePage() {
             >
               {isProcessing ? "처리중..." : process?.status === "early-confirm" ? "퇴근하기" : "확인"}
             </button>
+            {process?.status === "early-confirm" ? (
+              <button
+                ref={earlyCheckoutCancelRef}
+                className="guard-attendance-dialog-confirm is-cancel"
+                type="button"
+                onClick={handleEarlyCheckoutCancel}
+              >
+                취소
+              </button>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>

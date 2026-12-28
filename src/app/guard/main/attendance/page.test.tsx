@@ -239,6 +239,8 @@ describe("guard attendance page", () => {
     expect(fetch).not.toHaveBeenCalled();
 
     const earlyDialog = screen.getByRole("dialog");
+    expect(within(earlyDialog).getAllByRole("button").map((button) => button.textContent)).toEqual(["퇴근하기", "취소"]);
+    expect(within(earlyDialog).getByRole("button", { name: "취소" })).toHaveFocus();
     const sessionBeforeCancel = window.localStorage.getItem(guardSessionStorageKey);
     await user.click(within(earlyDialog).getByRole("button", { name: "취소" }));
 

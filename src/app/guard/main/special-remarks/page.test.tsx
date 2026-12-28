@@ -67,6 +67,55 @@ describe("guard special remarks page", () => {
     vi.useRealTimers();
   });
 
+  it("loads only the dedicated site options, independently of camera initialization", async () => {
+    window.history.replaceState(null, "", "?inspectionSiteId=site-2");
+    const getUserMedia = vi.fn(() => new Promise<MediaStream>(() => {}));
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/guard/configs/special_001") {
+        return Response.json({ enabled: false });
+      }
+      return Response.json({ sites: [
+        { id: "site-1", name: "로비" },
+        { id: "site-2", name: "정문" },
+      ] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      render(<GuardSpecialRemarksPage />);
+      await waitFor(() => expect(screen.getByLabelText("점검지 (필수)")).toHaveValue("site-2"));
+      expect(getUserMedia).toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/guard/special-remarks/sites?worksiteId=work-1",
+        expect.objectContaining({ cache: "no-store" }),
+      );
+      expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith("/api/inspection/sites"))).toBe(false);
+      expect(screen.getByText("카메라를 준비하고 있습니다.")).toBeInTheDocument();
+      expect(screen.getByLabelText("특이사항 내용")).toBeEnabled();
+    } finally {
+      window.history.replaceState(null, "", "/");
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ignores a preselected site that is not in the authorized options", async () => {
+    window.history.replaceState(null, "", "?inspectionSiteId=other-worksite");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ sites: [{ id: "site-1", name: "로비" }] })));
+    try {
+      render(<GuardSpecialRemarksPage />);
+      await screen.findByRole("option", { name: "로비" });
+      expect(screen.getByLabelText("점검지 (필수)")).toHaveValue("");
+      expect(screen.getByRole("button", { name: "보고하기" })).toBeDisabled();
+    } finally {
+      window.history.replaceState(null, "", "/");
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps the capture button before the attachment list and supports multiple photos", async () => {
     currentDataUrls = [
       "data:image/jpeg;base64,AAAA",
@@ -99,6 +148,9 @@ describe("guard special remarks page", () => {
       if (String(input) === "/api/guard/configs/special_001") {
         return Response.json({ enabled: false });
       }
+      if (String(input) === "/api/guard/special-remarks/sites?worksiteId=work-1") {
+        return Response.json({ sites: [{ id: "site-1", name: "로비" }] });
+      }
       return Response.json({
         report: { id: "report-1" },
         delivery: { successCount: 1, failedCount: 0, unregisteredCount: 0 },
@@ -111,8 +163,9 @@ describe("guard special remarks page", () => {
     const captureButton = screen.getByRole("button", { name: "촬영" });
     await user.click(captureButton);
     await user.click(captureButton);
-    await user.click(screen.getByRole("button", { name: "사진 1 선택" }));
-    await user.click(screen.getByRole("button", { name: "사진 2 선택" }));
+    expect(screen.getByRole("button", { name: "사진 1 선택 해제" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "사진 2 선택 해제" })).toHaveAttribute("aria-pressed", "true");
+    await user.selectOptions(screen.getByLabelText("점검지 (필수)"), "site-1");
     await user.type(screen.getByLabelText("특이사항 내용"), "문이 파손되었습니다.");
     await user.click(screen.getByRole("button", { name: "보고하기" }));
 

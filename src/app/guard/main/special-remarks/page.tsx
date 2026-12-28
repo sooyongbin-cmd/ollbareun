@@ -202,7 +202,7 @@ export default function GuardSpecialRemarksPage() {
     async function loadSites() {
       try {
         if (!worksiteId) throw new Error("배정된 근무지가 없습니다.");
-        const response = await fetch(`/api/inspection/sites?worksiteId=${encodeURIComponent(worksiteId)}`, {
+        const response = await fetch(`/api/guard/special-remarks/sites?worksiteId=${encodeURIComponent(worksiteId)}`, {
           cache: "no-store",
           signal: controller.signal,
         });

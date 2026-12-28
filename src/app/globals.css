@@ -1072,6 +1072,12 @@ html[data-manager-theme="dark"] {
   margin: 0;
 }
 
+.guard-attendance-dialog-footer.is-early-confirm {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .guard-attendance-dialog-confirm {
   box-sizing: border-box;
   display: flex;
@@ -1090,6 +1096,12 @@ html[data-manager-theme="dark"] {
   font-size: 18px;
   font-weight: 600;
   line-height: 25px;
+}
+
+.guard-attendance-dialog-confirm.is-cancel {
+  border: 1px solid #ccd5e1;
+  background: #ffffff;
+  color: #005bac;
 }
 
 .guard-attendance-dialog-confirm:disabled {

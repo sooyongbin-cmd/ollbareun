@@ -473,6 +473,11 @@ export default function GuardAttendancePage() {
     void handleAttendance(action);
   }
 
+  function handleEarlyCheckoutCancel() {
+    if (processingRef.current || process?.status !== "early-confirm") return;
+    setProcess(null);
+  }
+
   function handleProcessConfirm() {
     if (!process || process.status === "processing") return;
     if (process.status === "early-confirm") {
@@ -615,14 +620,23 @@ export default function GuardAttendancePage() {
             )}
           </DialogDescription>
           {process?.status === "error" ? <p className="guard-attendance-dialog-error" role="alert">{process.error}</p> : null}
-          <DialogFooter className="guard-attendance-dialog-footer">
+          <DialogFooter className={`guard-attendance-dialog-footer${process?.status === "early-confirm" ? " is-early-confirm" : ""}`}>
+            {process?.status === "early-confirm" ? (
+              <button
+                className="guard-attendance-dialog-confirm is-cancel"
+                type="button"
+                onClick={handleEarlyCheckoutCancel}
+              >
+                취소
+              </button>
+            ) : null}
             <button
               className="guard-attendance-dialog-confirm"
               disabled={isProcessing}
               type="button"
               onClick={handleProcessConfirm}
             >
-              {isProcessing ? "처리중..." : "확인"}
+              {isProcessing ? "처리중..." : process?.status === "early-confirm" ? "퇴근하기" : "확인"}
             </button>
           </DialogFooter>
         </DialogContent>

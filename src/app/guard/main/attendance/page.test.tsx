@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { guardSessionStorageKey } from "../../guard-session-storage";
@@ -202,7 +202,7 @@ describe("guard attendance page", () => {
     );
   });
 
-  it("confirms an early clock-out, keeps the modal open while processing, and returns home after completion", async () => {
+  it("cancels an early clock-out without saving, then confirms, processes and returns home", async () => {
     const user = userEvent.setup();
     const currentTime = new Date("2026-05-20T08:30:00Z").getTime();
     const nowSpy = vi.spyOn(Date, "now").mockReturnValue(currentTime);
@@ -238,12 +238,29 @@ describe("guard attendance page", () => {
     expect(screen.getByText("지금(17시30분) 퇴근하시면 조퇴로 기록됩니다. 계속 진행하시겠습니까?")).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "확인" }));
+    const earlyDialog = screen.getByRole("dialog");
+    const sessionBeforeCancel = window.localStorage.getItem(guardSessionStorageKey);
+    await user.click(within(earlyDialog).getByRole("button", { name: "취소" }));
 
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(guardSessionStorageKey)).toBe(sessionBeforeCancel);
+    expect(screen.getByTestId("clock-out")).toBeEnabled();
+
+    await user.click(screen.getByTestId("clock-out"));
+    expect(await screen.findByRole("heading", { name: "조퇴 확인" })).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "취소" })).toBeEnabled();
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "퇴근하기" }));
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith("/api/attendance/clock-out", expect.objectContaining({ method: "POST" }));
     expect(await screen.findByRole("heading", { name: "퇴근 처리" })).toBeInTheDocument();
     expect(screen.getByText("퇴근 처리중입니다...")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "처리중..." })).toBeDisabled();
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "취소" })).not.toBeInTheDocument();
 
     resolveClockOut(
       Response.json({

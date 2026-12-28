@@ -84,13 +84,15 @@ function requireEmployeeId(value: unknown) {
   return value.trim();
 }
 
+const seoulDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 function todayDate() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  return seoulDateFormatter.format(new Date());
 }
 
 function startOfCurrentWeek(dateKey: string) {
@@ -146,6 +148,13 @@ function formatMinutes(totalMinutes: number) {
   return `${minutes}분`;
 }
 
+const seoulTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "Asia/Seoul",
+});
+
 function formatSeoulTime(value: string | null) {
   if (!value) {
     return "--:--";
@@ -156,12 +165,7 @@ function formatSeoulTime(value: string | null) {
     return "--:--";
   }
 
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Seoul",
-  }).formatToParts(date);
+  const parts = seoulTimeFormatter.formatToParts(date);
   const hour = parts.find((part) => part.type === "hour")?.value ?? "--";
   const minute = parts.find((part) => part.type === "minute")?.value ?? "--";
   return `${hour}:${minute}`;
@@ -256,9 +260,12 @@ export function buildGuardProfile(input: {
       .map((scheduled) => ({ workDate: scheduled.work_date, reason: "결근" as const })),
   ].sort((left, right) => left.workDate.localeCompare(right.workDate));
 
-  const uniqueAbsenceDetails = absenceDetails.filter(
-    (detail, index, details) => index === details.findIndex((candidate) => candidate.workDate === detail.workDate),
-  );
+  const seenAbsenceDates = new Set<string>();
+  const uniqueAbsenceDetails = absenceDetails.filter((detail) => {
+    if (seenAbsenceDates.has(detail.workDate)) return false;
+    seenAbsenceDates.add(detail.workDate);
+    return true;
+  });
 
   // A month with only a scheduled absence still needs to be selectable so the
   // profile can show its absence total instead of hiding that month entirely.
@@ -306,22 +313,91 @@ export function buildGuardProfile(input: {
   };
 }
 
-export async function loadGuardProfile(employeeIdInput: unknown) {
+type GuardProfileScheduleWithWorksite = GuardProfileScheduleInput & {
+  worksite: GuardProfileWorksiteInput | null;
+};
+
+type GuardProfileScheduleRecord = {
+  employee_id: string;
+  worksite_id: string;
+  work_date: string;
+  intime: string | null;
+  outtime: string | null;
+  intime_status: string | null;
+};
+
+type GuardProfileHistoricalRecord = GuardProfileScheduleRecord & GuardProfileAttendanceInput;
+
+const actualColumns = "employee_id,work_date,intime,work_intime,work_outtime";
+const plannedColumns = "employee_id,worksite_id,work_date,intime,outtime,intime_status";
+const historicalColumns = "employee_id,work_date,intime,work_intime,work_outtime,worksite_id,outtime,intime_status";
+const futurePageSize = 1000;
+
+async function loadFutureScheduleRecords(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  employeeId: string,
+  today: string,
+  scheduleEndDate: string,
+  compactAssignments?: GuardProfileScheduleWithWorksite[],
+) {
+  const records: GuardProfileScheduleRecord[] = [];
+  const pageSize = compactAssignments ? 64 : futurePageSize;
+  const visibleWeeks = new Set([startOfCurrentWeek(today)]);
+  // work_record has a unique (employee_id, work_date) key, so the date
+  // cursor is stable and preserves long-running / sparse future assignments.
+  let afterDate = today;
+  while (afterDate < scheduleEndDate) {
+    const { data, error } = await supabase
+      .from("work_record")
+      .select(plannedColumns)
+      .eq("employee_id", employeeId)
+      .gt("work_date", afterDate)
+      .lte("work_date", scheduleEndDate)
+      .order("work_date", { ascending: true })
+      .limit(pageSize);
+    if (error) return { data: [], error };
+    const page = (data ?? []) as GuardProfileScheduleRecord[];
+    if (compactAssignments) {
+      // The worker UI offers the current week and at most three additional
+      // actual planned weeks. Skip empty weeks; keep all days in each option.
+      for (const record of page) {
+        if (!compactAssignments.some((a) => a.employee_id === record.employee_id
+          && a.worksite_id === record.worksite_id
+          && a.start_date <= record.work_date && a.end_date >= record.work_date)) continue;
+        const week = startOfCurrentWeek(record.work_date);
+        if (!visibleWeeks.has(week)) {
+          if (visibleWeeks.size === 4) return { data: records, error: null };
+          visibleWeeks.add(week);
+        }
+        records.push(record);
+      }
+    } else {
+      records.push(...page);
+    }
+    if (page.length < pageSize) break;
+    afterDate = page[page.length - 1].work_date;
+  }
+  return { data: records, error: null };
+}
+
+export async function loadGuardProfile(employeeIdInput: unknown, options: { compactWeeks?: boolean } = {}) {
   const employeeId = requireEmployeeId(employeeIdInput);
   const today = todayDate();
   const { startDate, endDate } = getRecentOneYearDateRange(today);
   const supabase = getSupabaseAdmin();
 
-  const [schedulesResult, worksitesResult, attendanceResult] = await Promise.all([
+  // Fetch just the assigned worksites via their FK. Historical attendance
+  // and planned attendance share the same work_record rows, so read them
+  // once, in parallel with assignments.
+  const [schedulesResult, historicalResult] = await Promise.all([
     supabase
       .from("work_assignments")
-      .select("id,employee_id,worksite_id,start_date,end_date,in_time,out_time")
+      .select("id,employee_id,worksite_id,start_date,end_date,in_time,out_time,worksite:worksites!work_assignments_worksite_id_fkey(id,name)")
       .eq("employee_id", employeeId)
       .order("start_date", { ascending: true }),
-    supabase.from("worksites").select("id,name"),
     supabase
       .from("work_record")
-      .select("employee_id,work_date,intime,work_intime,work_outtime")
+      .select(historicalColumns)
       .eq("employee_id", employeeId)
       .gte("work_date", startDate)
       .lte("work_date", endDate)
@@ -329,53 +405,65 @@ export async function loadGuardProfile(employeeIdInput: unknown) {
   ]);
 
   throwIfError(schedulesResult.error);
-  throwIfError(worksitesResult.error);
-  throwIfError(attendanceResult.error);
-
-  const scheduleInputs = (schedulesResult.data ?? []) as GuardProfileScheduleInput[];
-  const assignmentIds = scheduleInputs.map((schedule) => schedule.id);
+  const scheduleInputs = (schedulesResult.data ?? []) as unknown as GuardProfileScheduleWithWorksite[];
+  const worksites = scheduleInputs.flatMap((schedule) => schedule.worksite ? [schedule.worksite] : []);
   const scheduleEndDate = scheduleInputs.reduce(
     (latestDate, schedule) => schedule.end_date > latestDate ? schedule.end_date : latestDate,
     endOfCurrentWeek(today),
   );
-  const scheduleDataClient = getSupabaseAdmin();
-  const scheduledAttendanceResult = assignmentIds.length
-    ? await scheduleDataClient
-        .from("work_record")
-        .select("employee_id,worksite_id,work_date,intime,outtime,intime_status")
-        .eq("employee_id", employeeId)
-        .gte("work_date", startDate)
-        .lte("work_date", scheduleEndDate)
-        .order("work_date", { ascending: true })
-    : { data: [], error: null };
 
-  // Scheduled records are deliberately optional for older deployments. The profile
-  // page can still render attendance summaries when the supporting schedules have
-  // not been backfilled yet.
-  const scheduledAttendance = scheduledAttendanceResult.error
-    ? []
-    : (scheduledAttendanceResult.data ?? [])
-      .map((record) => {
-        const assignment = scheduleInputs.find(
-          (candidate) => candidate.employee_id === record.employee_id
-            && candidate.worksite_id === record.worksite_id
-            && candidate.start_date <= record.work_date
-            && candidate.end_date >= record.work_date,
-        );
-        return assignment ? {
-          work_assignment_id: assignment.id,
-          work_date: record.work_date,
-          intime: record.intime,
-          outtime: record.outtime,
-          intime_status: record.intime_status,
-        } : null;
-      })
-      .filter((record) => record !== null) as GuardProfileScheduledAttendanceInput[];
+  // Keep compatibility with older deployments where scheduled fields
+  // have not been backfilled. A failure of optional scheduled data must
+  // not suppress otherwise valid actual attendance.
+  let attendance: GuardProfileAttendanceInput[];
+  let scheduleRecords: GuardProfileScheduleRecord[] = [];
+  if (historicalResult.error) {
+    const fallback = await supabase
+      .from("work_record")
+      .select(actualColumns)
+      .eq("employee_id", employeeId)
+      .gte("work_date", startDate)
+      .lte("work_date", endDate)
+      .order("work_date", { ascending: true });
+    throwIfError(fallback.error);
+    attendance = (fallback.data ?? []) as GuardProfileAttendanceInput[];
+  } else {
+    const historical = (historicalResult.data ?? []) as GuardProfileHistoricalRecord[];
+    attendance = historical;
+    if (scheduleInputs.length) {
+      // Today is already included in historical. Only query strictly
+      // future days, rather than fetching the entire year a second time.
+      const future = await loadFutureScheduleRecords(supabase, employeeId, today, scheduleEndDate, options.compactWeeks ? scheduleInputs : undefined);
+      if (!future.error) scheduleRecords = [...historical, ...future.data];
+    }
+  }
+
+  const schedulesByWorksite = new Map<string, GuardProfileScheduleWithWorksite[]>();
+  for (const schedule of scheduleInputs) {
+    const matching = schedulesByWorksite.get(schedule.worksite_id) ?? [];
+    matching.push(schedule);
+    schedulesByWorksite.set(schedule.worksite_id, matching);
+  }
+  const scheduledAttendance = scheduleRecords.flatMap((record) => {
+    const assignment = schedulesByWorksite.get(record.worksite_id)?.find(
+      (candidate) => candidate.employee_id === record.employee_id
+        && candidate.start_date <= record.work_date
+        && candidate.end_date >= record.work_date,
+    );
+    return assignment ? [{
+      work_assignment_id: assignment.id,
+      work_date: record.work_date,
+      intime: record.intime,
+      outtime: record.outtime,
+      intime_status: record.intime_status,
+    }] : [];
+  });
   return buildGuardProfile({
     employeeId,
+    today,
     schedules: scheduleInputs,
-    worksites: (worksitesResult.data ?? []) as GuardProfileWorksiteInput[],
-    attendance: (attendanceResult.data ?? []) as GuardProfileAttendanceInput[],
+    worksites,
+    attendance,
     scheduledAttendance,
   });
 }

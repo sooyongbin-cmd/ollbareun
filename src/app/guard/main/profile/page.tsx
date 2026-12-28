@@ -477,7 +477,7 @@ export default function GuardProfilePage() {
       try {
         setLoading(true);
         setError("");
-        const response = await fetch(`/api/guard/profile?employeeId=${encodeURIComponent(guardEmployeeId)}`);
+        const response = await fetch(`/api/guard/profile?employeeId=${encodeURIComponent(guardEmployeeId)}&view=compact`);
         const payload = await response.json();
 
         if (!response.ok) throw new Error(payload.error ?? "개인프로필을 불러오지 못했습니다.");

@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GuardSafetyEducationPage from "./page";
+import { clearStoredGuardSession, readStoredGuardSession, writeStoredGuardSession } from "../../guard-session-storage";
+import { guardEducationCacheKey, readGuardEducationCache } from "../../guard-education-cache";
 
 let completionRows: Array<{
   employee_id: string;
@@ -105,6 +107,8 @@ describe("guard safety education page", () => {
     vi.restoreAllMocks();
     playerInstances.length = 0;
     completionRows = [];
+    window.localStorage.clear();
+    window.sessionStorage.clear();
     window.sessionStorage.setItem(
       "ollbareun.guard.session",
       JSON.stringify({
@@ -176,6 +180,58 @@ describe("guard safety education page", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "https://www.youtube.com/watch?v=fireSafety" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "https://youtu.be/patrolSafety" })).not.toBeInTheDocument();
+  });
+
+  it("shows cache immediately on re-entry and applies the fresh result to the same view", async () => {
+    const first = render(<GuardSafetyEducationPage />);
+    await screen.findByRole("button", { name: `${fireTitle} (일일)` });
+    first.unmount();
+
+    let send!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { send = resolve; })));
+    render(<GuardSafetyEducationPage />);
+    expect(screen.getByRole("button", { name: `${fireTitle} (일일)` })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => send(Response.json({
+      resources: [{ id: "new", title: "새 교재", youtube_link: "https://youtu.be/new", education_type: "daily", startdate: "2026-05-26", enddate: "2026-05-26" }],
+      completions: [{ employee_id: "employee-1", resource_id: "new", is_completed: true }],
+    })));
+    expect(screen.getByRole("button", { name: "새 교재 (일일)" })).toHaveAttribute("data-completed", "true");
+    expect(screen.queryByRole("button", { name: `${fireTitle} (일일)` })).not.toBeInTheDocument();
+  });
+
+  it("keeps a cached list on temporary failure but clears it on auth denial", async () => {
+    const first = render(<GuardSafetyEducationPage />);
+    await screen.findByRole("button", { name: `${fireTitle} (일일)` });
+    first.unmount();
+    const key = guardEducationCacheKey(readStoredGuardSession(), "2026-05-26")!;
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(Response.json({}, { status: 403 })));
+    render(<GuardSafetyEducationPage />);
+    expect(screen.getByRole("button", { name: `${fireTitle} (일일)` })).toBeInTheDocument();
+    await screen.findByText(/이전 조회 결과를 표시합니다/);
+    expect(readGuardEducationCache(key, "2026-05-26")).not.toBeNull();
+    fireEvent.focus(window);
+    await screen.findByText(/안전교육 이용 권한이 없습니다/);
+    expect(readGuardEducationCache(key, "2026-05-26")).toBeNull();
+    expect(screen.queryByRole("button", { name: `${fireTitle} (일일)` })).not.toBeInTheDocument();
+  });
+
+  it("does not accept a late response after logout and a new login", async () => {
+    let send!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { send = resolve; }))
+      .mockResolvedValue(Response.json({ resources: [], completions: [] })));
+    render(<GuardSafetyEducationPage />);
+    const oldKey = guardEducationCacheKey(readStoredGuardSession(), "2026-05-26")!;
+    act(() => {
+      clearStoredGuardSession();
+      writeStoredGuardSession({ employee: { id: "employee-2" } }, { newLogin: true });
+    });
+    await screen.findByText("등록된 안전교육 자료가 없습니다.");
+    await act(async () => send(Response.json({ resources: [{ id: "old", title: "이전 직원 교재", youtube_link: "https://youtu.be/old", education_type: "daily", startdate: "2026-05-26", enddate: "2026-05-26" }], completions: [] })));
+    expect(screen.queryByText(/이전 직원 교재/)).not.toBeInTheDocument();
+    expect(readGuardEducationCache(oldKey, "2026-05-26")).toBeNull();
   });
 
   it("loads the YouTube SDK only when a video is selected and reuses it on reopen", async () => {
@@ -355,6 +411,40 @@ describe("guard safety education page", () => {
     await vi.waitFor(() => {
       expect(completionPosts()).toHaveLength(1);
     });
+    vi.useRealTimers();
+  });
+
+  it("keeps confirmed completion in cache if an older in-flight list returns later", async () => {
+    vi.useFakeTimers();
+    const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+    let sendOldList!: (response: Response) => void;
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/api/guard/education/list")) {
+        listCalls += 1;
+        if (listCalls === 2) return new Promise<Response>((resolve) => { sendOldList = resolve; });
+        if (listCalls > 2) throw new Error("offline");
+      }
+      return baseFetch(input, init);
+    }));
+    render(<GuardSafetyEducationPage />);
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: `${fireTitle} (일일)` })).toBeInTheDocument());
+    fireEvent.focus(window);
+    await vi.waitFor(() => expect(listCalls).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: `${fireTitle} (일일)` }));
+    fireEvent.load(screen.getByTitle(fireTitle));
+    await vi.waitFor(() => expect(playerInstances).toHaveLength(1));
+    for (let second = 1; second <= 95; second += 1) {
+      playerInstances[0].currentTime = second;
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    playerInstances[0].options.events?.onStateChange?.({ data: 0 });
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: `${fireTitle} (일일)` })).toHaveAttribute("data-completed", "true"));
+    const cacheId = guardEducationCacheKey(readStoredGuardSession(), "2026-05-26")!;
+    expect(readGuardEducationCache(cacheId, "2026-05-26")?.completedResourceIds).toContain("resource-1");
+    await act(async () => sendOldList(Response.json({ resources: [], completions: [] })));
+    expect(screen.getByRole("button", { name: `${fireTitle} (일일)` })).toHaveAttribute("data-completed", "true");
+    expect(readGuardEducationCache(cacheId, "2026-05-26")?.completedResourceIds).toContain("resource-1");
     vi.useRealTimers();
   });
 

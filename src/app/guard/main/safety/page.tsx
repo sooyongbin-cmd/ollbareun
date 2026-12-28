@@ -3,24 +3,15 @@
 import { useEducationRefresh } from "@/lib/use-education-refresh";
 import { notifyEducationChanged, educationTypeLabels, educationTypes, isEducationResourceForDate, type EducationType } from "@/lib/education-periods";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import LoadingBoard from "@/components/loading-board";
-import { readStoredGuardSession } from "../../guard-session-storage";
+import { readStoredGuardSession, subscribeToGuardSessionChange } from "../../guard-session-storage";
+import { clearGuardEducationCache, guardEducationCacheKey, readGuardEducationCache, writeGuardEducationCache, type EducationDisplaySnapshot, type EducationResourceRow } from "../../guard-education-cache";
 import { selectGuardWorkSchedule, type GuardWorkSchedule } from "@/lib/guard-work-schedule";
 import { formatYoutubeDuration, getYoutubeVideoId } from "@/lib/youtube";
 import type { YoutubePlayer } from "@/lib/youtube-iframe-types";
 import { createInitialWatchProgress, hasEnoughEducationWatchTime, requiredPlaybackRate, sampleEducationWatchProgress } from "@/lib/education-watch-progress";
 import styles from "./page.module.css";
-
-type EducationResourceRow = {
-  id: string;
-  title: string;
-  youtube_link: string;
-  created_at: string;
-  education_type: EducationType;
-  startdate: string;
-  enddate: string;
-};
 
 type EducationCompletionRow = {
   employee_id: string;
@@ -47,11 +38,6 @@ const youtubeApiScriptId = "youtube-iframe-api";
 const youtubePlayerEndedState = 0;
 const watchProgressIntervalMs = 500;
 
-function readGuardEmployeeId() {
-  const session = readStoredGuardSession<GuardSession>({ touch: true });
-  return typeof session?.employee?.id === "string" && session.employee.id.trim() ? session.employee.id.trim() : null;
-}
-
 function isWorkDate(value: unknown): value is string {
   return typeof value === "string"
     && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -68,8 +54,7 @@ function currentKstDate() {
   }).format(new Date());
 }
 
-function readEducationWorkDate() {
-  const session = readStoredGuardSession<GuardSession>({ touch: true });
+function readEducationWorkDate(session: GuardSession | null) {
   const selectedSchedule = selectGuardWorkSchedule(session?.scheduledAttendances ?? []);
   if (selectedSchedule?.work_intime && !selectedSchedule.work_outtime && isWorkDate(selectedSchedule.work_date)) return selectedSchedule.work_date;
   if (!selectedSchedule && session?.attendance?.work_intime && !session.attendance.work_outtime && isWorkDate(session.attendance.work_date)) return session.attendance.work_date;
@@ -82,6 +67,24 @@ function readEducationWorkDate() {
   if (isWorkDate(scheduledWorkDate)) return scheduledWorkDate;
   if (isWorkDate(session?.attendance?.work_date)) return session.attendance.work_date;
   return currentKstDate();
+}
+
+function readEducationScopeKey() {
+  const session = readStoredGuardSession<GuardSession>();
+  return guardEducationCacheKey(session, readEducationWorkDate(session));
+}
+
+function subscribeEducationScope(onChange: () => void) {
+  const unsubscribe = subscribeToGuardSessionChange(onChange);
+  window.addEventListener("popstate", onChange);
+  return () => {
+    unsubscribe();
+    window.removeEventListener("popstate", onChange);
+  };
+}
+
+function isAuthFailure(status: number) {
+  return status === 401 || status === 403 || status === 404;
 }
 
 function getYoutubeEmbedUrl(youtubeLink: string, origin?: string) {
@@ -135,12 +138,27 @@ function getYoutubeEmbedUrl(youtubeLink: string, origin?: string) {
 
 export default function GuardSafetyEducationPage() {
   const refreshVersion = useEducationRefresh();
-  const [workDate] = useState(readEducationWorkDate);
-  const [resources, setResources] = useState<EducationResourceRow[]>([]);
-  const [completedResourceIds, setCompletedResourceIds] = useState<string[]>([]);
+  const scope = useSyncExternalStore(subscribeEducationScope, readEducationScopeKey, () => null);
+  // Remount the display and player on employee, login identity or work-date
+  // changes; old responses cannot paint a new session's education list.
+  const [employeeId, , workDate] = scope ? JSON.parse(scope) as [string, string, string] : ["", "", currentKstDate()];
+  return <GuardSafetyEducationContent key={scope ?? "no-session"} scope={scope} employeeId={employeeId} workDate={workDate} refreshVersion={refreshVersion} />;
+}
+
+function GuardSafetyEducationContent({ scope, employeeId, workDate, refreshVersion }: {
+  scope: string | null;
+  employeeId: string;
+  workDate: string;
+  refreshVersion: number;
+}) {
+  const [snapshot, setSnapshot] = useState<EducationDisplaySnapshot | null>(() => scope ? readGuardEducationCache(scope, workDate) : null);
+  const snapshotRef = useRef(snapshot);
+  const resources = useMemo(() => snapshot?.resources ?? [], [snapshot]);
+  const completedResourceIds = useMemo(() => snapshot?.completedResourceIds ?? [], [snapshot]);
   const [selectedResource, setSelectedResource] = useState<EducationResourceRow | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!snapshot);
   const [listError, setListError] = useState("");
+  const [listWarning, setListWarning] = useState("");
   const [completionError, setCompletionError] = useState("");
   const [watchPercent, setWatchPercent] = useState(0);
   const [selectedDurationSeconds, setSelectedDurationSeconds] = useState<number | null>(null);
@@ -151,98 +169,153 @@ export default function GuardSafetyEducationPage() {
   const playerRef = useRef<YoutubePlayer | null>(null);
   const watchProgressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const watchProgressRef = useRef(createInitialWatchProgress());
-  const completedResourceIdsRef = useRef(new Set<string>());
+  const completedResourceIdsRef = useRef(new Set(completedResourceIds));
+  const pendingCompletionIds = useRef(new Set<string>());
+  const completionRevision = useRef(0);
+  const authRevision = useRef(0);
+  const authBlocked = useRef(false);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const stillCurrent = useCallback(() => mounted.current && scope !== null && readEducationScopeKey() === scope, [scope]);
+
+  const applySnapshot = useCallback((next: EducationDisplaySnapshot) => {
+    if (!scope || !stillCurrent()) return;
+    snapshotRef.current = next;
+    completedResourceIdsRef.current = new Set(next.completedResourceIds);
+    setSnapshot(next);
+    writeGuardEducationCache(scope, next);
+  }, [scope, stillCurrent]);
+
+  const invalidate = useCallback((message: string) => {
+    if (!scope || !stillCurrent()) return;
+    clearGuardEducationCache(scope);
+    authRevision.current += 1;
+    authBlocked.current = true;
+    snapshotRef.current = null;
+    completedResourceIdsRef.current.clear();
+    setSnapshot(null);
+    setSelectedResource(null);
+    setListWarning("");
+    setListError(message);
+    setLoading(false);
+  }, [scope, stillCurrent]);
 
   const markEducationCompletion = useCallback(async (resourceId: string) => {
-    const employeeId = readGuardEmployeeId();
-    if (!employeeId) {
-      setCompletionError("경비원 정보를 찾을 수 없습니다.");
-      return;
-    }
-
+    const authorization = authRevision.current;
     try {
+      if (!employeeId || !stillCurrent() || authBlocked.current) return;
       setCompletionError("");
       const response = await fetch("/api/education/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ employeeId, resourceId, workDate }),
       });
+      if (!stillCurrent() || authorization !== authRevision.current) return;
+      if (isAuthFailure(response.status)) {
+        invalidate("로그인이 만료되었거나 안전교육 이용 권한이 없습니다. 다시 로그인해 주세요.");
+        return;
+      }
       const payload = await response.json();
-
+      if (!stillCurrent() || authorization !== authRevision.current) return;
       if (!response.ok) {
         throw new Error(payload.error ?? "교육이수 정보를 저장하지 못했습니다.");
       }
+      const completion = payload.completion;
+      if (completion?.employee_id !== employeeId || completion?.resource_id !== resourceId || completion?.is_completed !== true) {
+        throw new Error("교육이수 저장 결과를 확인할 수 없습니다.");
+      }
 
+      // Only confirmed success can update the cache. A GET which began before
+      // this success is discarded; a fresh GET may still reflect a later
+      // server-side removal, changed resource validity or authorization.
+      completionRevision.current += 1;
+      const current = snapshotRef.current;
+      if (current?.resources.some((resource) => resource.id === resourceId && isEducationResourceForDate(resource, workDate))) {
+        applySnapshot({ ...current, completedResourceIds: [...new Set([...current.completedResourceIds, resourceId])] });
+      }
+      setSelectedResource((currentResource) => currentResource?.id === resourceId ? null : currentResource);
       notifyEducationChanged();
-      completedResourceIdsRef.current.add(resourceId);
-      setCompletedResourceIds((previousIds) =>
-        previousIds.includes(resourceId) ? previousIds : [...previousIds, resourceId],
-      );
-      setSelectedResource((currentResource) => {
-        if (currentResource?.id !== resourceId) {
-          return currentResource;
-        }
-
-        return null;
-      });
     } catch (completionError) {
-      completedResourceIdsRef.current.delete(resourceId);
-      setCompletionError(
-        completionError instanceof Error ? completionError.message : "교육이수 정보를 저장하지 못했습니다.",
-      );
+      if (stillCurrent() && authorization === authRevision.current) {
+        setCompletionError(completionError instanceof Error ? completionError.message : "교육이수 정보를 저장하지 못했습니다.");
+      }
+    } finally {
+      pendingCompletionIds.current.delete(resourceId);
     }
-  }, [workDate]);
+  }, [employeeId, workDate, stillCurrent, applySnapshot, invalidate]);
 
   useEffect(() => {
     let ignore = false;
-
-    if (!workDate) return;
+    const revisionAtStart = completionRevision.current;
+    const authorizationAtStart = authRevision.current;
+    if (!scope) {
+      if (readEducationScopeKey() === null) clearGuardEducationCache();
+      setListError("경비원 정보를 찾을 수 없습니다.");
+      setLoading(false);
+      return;
+    }
 
     async function loadResources() {
+      const active = () => !ignore && stillCurrent() && authorizationAtStart === authRevision.current;
       try {
-        const employeeId = readGuardEmployeeId();
-        if (!employeeId) throw new Error("경비원 정보를 찾을 수 없습니다.");
         const response = await fetch(`/api/guard/education/list?${new URLSearchParams({ workDate }).toString()}`);
+        if (!active()) return;
+        // Auth results remain authoritative even when an overlapping POST succeeded.
+        if (isAuthFailure(response.status)) {
+          invalidate("로그인이 만료되었거나 안전교육 이용 권한이 없습니다. 다시 로그인해 주세요.");
+          return;
+        }
         const payload = await response.json();
+        if (!active()) return;
         if (!response.ok) {
           throw new Error(payload.error ?? "안전교육 목록을 불러오지 못했습니다.");
         }
         const completionRows = (payload.completions ?? []) as EducationCompletionRow[];
         if (completionRows.some((completion) => completion.employee_id !== employeeId)) {
-          throw new Error("로그인한 근무자 정보를 다시 확인해 주세요.");
+          invalidate("로그인한 근무자 정보를 다시 확인해 주세요.");
+          return;
         }
+        if (revisionAtStart !== completionRevision.current) return;
 
-        if (!ignore) {
-          const nextResources = ((payload.resources ?? []) as EducationResourceRow[])
-            .filter((resource) => isEducationResourceForDate(resource, workDate));
-          const nextCompletedResourceIds = new Set(
-            completionRows
-              .filter((completion) => completion.employee_id === employeeId && completion.is_completed)
-              .map((completion) => completion.resource_id),
-          );
-
-          completedResourceIdsRef.current = nextCompletedResourceIds;
-          setResources(nextResources);
-          setCompletedResourceIds([...nextCompletedResourceIds]);
-          setListError("");
-        }
+        const nextResources = ((payload.resources ?? []) as EducationResourceRow[])
+          .filter((resource) => isEducationResourceForDate(resource, workDate));
+        const validResourceIds = new Set(nextResources.map((resource) => resource.id));
+        const nextCompletedResourceIds = [...new Set(completionRows
+          .filter((completion) => completion.is_completed && validResourceIds.has(completion.resource_id))
+          .map((completion) => completion.resource_id))];
+        authBlocked.current = false;
+        applySnapshot({ resources: nextResources, completedResourceIds: nextCompletedResourceIds });
+        // If an administrator removed or changed a cached resource while the
+        // dialog was open, do not keep showing its stale video.
+        setSelectedResource((current) => {
+          if (!current) return current;
+          const updated = nextResources.find((resource) => resource.id === current.id);
+          return updated && updated.title === current.title && updated.youtube_link === current.youtube_link
+            && updated.education_type === current.education_type ? current : null;
+        });
+        setListError("");
+        setListWarning("");
       } catch (loadError) {
-        if (!ignore) {
-          setListError(loadError instanceof Error ? loadError.message : "안전교육 목록을 불러오지 못했습니다.");
+        if (active() && revisionAtStart === completionRevision.current) {
+          if (snapshotRef.current) {
+            setListWarning("최신 교육 목록을 불러오지 못했습니다. 이전 조회 결과를 표시합니다.");
+          } else {
+            setListError(loadError instanceof Error ? loadError.message : "안전교육 목록을 불러오지 못했습니다.");
+          }
         }
       } finally {
-        if (!ignore) {
-          setLoading(false);
-        }
+        if (!ignore && stillCurrent()) setLoading(false);
       }
     }
 
     void loadResources();
-
-    return () => {
-      ignore = true;
-    };
-  }, [refreshVersion, workDate]);
+    return () => { ignore = true; };
+  }, [refreshVersion, scope, workDate, employeeId, stillCurrent, applySnapshot, invalidate]);
 
   const hasSelectedResource = selectedResource !== null;
   useEffect(() => {
@@ -351,8 +424,8 @@ export default function GuardSafetyEducationPage() {
       const resourceId = selectedResource.id;
       if (player.getPlaybackRate() !== requiredPlaybackRate
         || !hasEnoughEducationWatchTime(watchProgressRef.current, player.getDuration())
-        || completedResourceIdsRef.current.has(resourceId)) return;
-      completedResourceIdsRef.current.add(resourceId);
+        || completedResourceIdsRef.current.has(resourceId) || pendingCompletionIds.current.has(resourceId)) return;
+      pendingCompletionIds.current.add(resourceId);
       setWatchPercent(100);
       void markEducationCompletion(resourceId);
     };
@@ -429,6 +502,7 @@ export default function GuardSafetyEducationPage() {
           </p>
         </div>
 
+        {listWarning && <p className={styles.error} role="status">{listWarning}</p>}
         {loading ? (
           <div className={styles.educationList}>
             <LoadingBoard className={styles.loading} label="안전교육 목록을 불러오는 중입니다." />

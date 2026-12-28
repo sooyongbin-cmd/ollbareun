@@ -70,21 +70,33 @@ describe("guard work page", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("fetches only the worker list once per mount, preserving errors and fresh reload", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: "권한 없음" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ sites: [{ id: "site-1", name: "정문", worksite_id: "work-1" }], logs: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const first = render(<GuardWorkPage />);
+    expect(await screen.findByText("현장 점검 목록을 불러오지 못했습니다.")).toBeInTheDocument();
+    first.unmount();
+    render(<GuardWorkPage />);
+    expect(await screen.findByRole("article", { name: "정문 미완료" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [url, options] of fetchMock.mock.calls) {
+      expect(url).toBe("/api/guard/inspection?worksiteId=work-1");
+      expect(options).toMatchObject({ cache: "no-store" });
+    }
+  });
+
   it("renders the Figma checkpoint layout and standardizes every Frame 60 label", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/inspection/sites") {
+      if (url === "/api/guard/inspection?worksiteId=work-1") {
         return Response.json({
           sites: [
             { id: "site-1", name: "정문", worksite_id: "work-1" },
             { id: "site-2", name: "후문", worksite_id: "work-1" },
             { id: "site-3", name: "주차장", worksite_id: "work-1" },
           ],
-        });
-      }
-
-      if (url === "/api/inspection/logs?worksiteId=work-1") {
-        return Response.json({
           logs: [
             {
               inspection_site_id: "site-1",
@@ -132,17 +144,15 @@ describe("guard work page", () => {
     }
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       switch (String(input)) {
-        case "/api/inspection/sites":
-          return Response.json({ sites: [site] });
-        case "/api/inspection/sites/site-1":
-          return Response.json({ site });
-        case "/api/inspection/logs?worksiteId=work-1":
-          return Response.json({ logs: duplicate ? [{
+        case "/api/guard/inspection?worksiteId=work-1":
+          return Response.json({ sites: [site], logs: duplicate ? [{
             inspection_site_id: site.id,
             employee_id: "emp-1",
             worksite_id: site.worksite_id,
             inspected_at: new Date().toISOString(),
           }] : [] });
+        case "/api/inspection/sites/site-1":
+          return Response.json({ site });
         case "/api/inspection/logs":
           expect(init?.method).toBe("POST");
           return duplicate
@@ -178,14 +188,11 @@ describe("guard work page", () => {
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === "/api/inspection/sites") {
+      if (url === "/api/guard/inspection?worksiteId=work-1") {
         return Response.json({ sites: [
           { id: "site-1", name: "정문", worksite_id: "work-1" },
           { id: "site-2", name: "후문", worksite_id: "work-1" },
-        ] });
-      }
-      if (url === "/api/inspection/logs?worksiteId=work-1") {
-        return Response.json({ logs: [] });
+        ], logs: [] });
       }
       if (url === "/api/inspection/sites/site-1") {
         return Response.json({ site: { id: "site-1", worksite_id: "work-1", worksite_name: "본사", name: "정문" } });
@@ -219,7 +226,7 @@ describe("guard work page", () => {
 
     act(() => readTag?.(tagEvent));
     expect(await screen.findByText("오늘 이미 점검을 완료한 점검지입니다.")).toBeInTheDocument();
-    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/inspection/sites")).toHaveLength(1);
-    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/inspection/logs?worksiteId=work-1")).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/guard/inspection?worksiteId=work-1")).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/inspection/sites" || url === "/api/inspection/logs?worksiteId=work-1")).toHaveLength(0);
   });
 });

@@ -6,8 +6,8 @@ import {
   parseInspectionQrPayload,
   type InspectionQrPayload,
   type InspectionSiteRow,
-  type InspectionLogRow,
 } from "@/lib/inspection";
+import type { GuardInspectionList } from "@/lib/guard-inspection-list";
 import Link from "next/link";
 import AlertModal from "@/components/modals/alert-modal";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,6 @@ interface GuardInspectionNfcScreenProps {
   presentation?: "legacy" | "work";
 }
 
-const TODAY_INSPECTION_LOGS_LIMIT = 100;
 const nfcScanPrompt = "NFC 태그를 가까이 대세요.";
 
 function decodeRecordText(record: NdefRecordLike) {
@@ -195,7 +194,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
     : session?.employee?.role === "미화원" ? "청소구역(NFC태그)" : "순찰(NFC태그)";
   const [siteList, setSiteList] = useState<{
     key: string;
-    sites: InspectionSiteRow[];
+    sites: GuardInspectionList["sites"];
     completed: string[];
     completionTimes: Record<string, string>;
     error: string;
@@ -210,19 +209,10 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
     const controller = new AbortController();
     async function loadSites() {
       try {
-        const [siteResponse, logResponse] = await Promise.all([
-          fetch("/api/inspection/sites", { cache: "no-store", signal: controller.signal }),
-          fetch(`/api/inspection/logs?worksiteId=${encodeURIComponent(worksiteId!)}`, { cache: "no-store", signal: controller.signal }),
-        ]);
-        if (!siteResponse.ok || !logResponse.ok) throw new Error("현장 점검 목록을 불러오지 못했습니다.");
-        const siteData = await siteResponse.json() as { sites: InspectionSiteRow[] };
-        const logData = await logResponse.json() as { logs: InspectionLogRow[] };
-        const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
-        const todayLogs = logData.logs.filter((log) => {
-          const time = new Date(log.inspected_at).getTime();
-          return log.employee_id === employeeId && log.worksite_id === worksiteId && Number.isFinite(time) &&
-            new Date(time + 9 * 60 * 60 * 1000).toISOString().slice(0, 10) === today;
-        });
+        const response = await fetch(`/api/guard/inspection?worksiteId=${encodeURIComponent(worksiteId!)}`, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("현장 점검 목록을 불러오지 못했습니다.");
+        const list = await response.json() as GuardInspectionList;
+        const todayLogs = list.logs;
         const completed = todayLogs.flatMap((log) => log.inspection_site_id ? [log.inspection_site_id] : []);
         const completionTimes = todayLogs.reduce<Record<string, string>>((times, log) => {
           if (log.inspection_site_id) {
@@ -233,7 +223,7 @@ export function GuardInspectionNfcScreen({ presentation = "legacy" }: GuardInspe
         if (!controller.signal.aborted) {
           setSiteList({
             key: listKey,
-            sites: siteData.sites.filter((site) => site.worksite_id === worksiteId),
+            sites: list.sites.filter((site) => site.worksite_id === worksiteId),
             completed,
             completionTimes,
             error: "",

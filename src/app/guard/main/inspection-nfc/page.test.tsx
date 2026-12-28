@@ -38,19 +38,16 @@ function stubInspectionLogFetch() {
 }
 
 describe("guard inspection NFC screen (legacy presentation)", () => {
-  it("uses the cleaner title and marks only today's own worksite inspections complete", async () => {
+  it("uses the cleaner title and marks server-filtered own day inspections complete", async () => {
     window.sessionStorage.setItem("ollbareun.guard.session", JSON.stringify({ employee: { id: "emp-1", name: "홍길동", role: "미화원" }, worksite: { id: "work-1" } }));
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (url === "/api/inspection/sites") return Response.json({ sites: [
+      if (url === "/api/guard/inspection?worksiteId=work-1") return Response.json({ sites: [
         { id: "site-1", name: "정문", worksite_id: "work-1" },
         { id: "site-2", name: "후문", worksite_id: "work-1" },
-        { id: "site-3", name: "다른 근무지", worksite_id: "work-2" },
+      ], logs: [
+        { inspection_site_id: "site-1", inspected_at: new Date().toISOString() },
       ] });
-      return Response.json({ logs: [
-        { inspection_site_id: "site-1", employee_id: "emp-1", worksite_id: "work-1", inspected_at: new Date().toISOString() },
-        { inspection_site_id: "site-2", employee_id: "emp-2", worksite_id: "work-1", inspected_at: new Date().toISOString() },
-        { inspection_site_id: "site-2", employee_id: "emp-1", worksite_id: "work-1", inspected_at: "2000-01-01T00:00:00Z" },
-      ] });
+      return Response.json({}, { status: 404 });
     }));
     render(<GuardInspectionNfcScreen />);
     expect(screen.getByRole("heading", { name: "청소구역(NFC태그)" })).toBeInTheDocument();

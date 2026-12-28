@@ -209,6 +209,17 @@ function DashboardSummaryCard({ card }: { card: SummaryCard }) {
 
 type PendingManagerNotice = { href: string; messages: Notification[] };
 
+function closeManagerNotifications(messages: readonly Notification[]) {
+  for (const message of messages) {
+    try {
+      message.close();
+    } catch {
+      // One failed close must not stop the other notifications or navigation.
+      // A still-delivered notification is eligible for the next read lookup.
+    }
+  }
+}
+
 function ManagerHomeNotifications() {
   const [notices, setNotices] = useState<PendingManagerNotice[]>([]);
   const [open, setOpen] = useState(false);
@@ -249,13 +260,7 @@ function ManagerHomeNotifications() {
           for (const path of read.paths) {
             // A detail may have been read on another device, or its notification
             // may have survived an earlier close attempt. Close only that group.
-            for (const message of grouped.get(path) ?? []) {
-              try {
-                message.close();
-              } catch {
-                // Keep the read item out of the inbox; retry on the next refresh.
-              }
-            }
+            closeManagerNotifications(grouped.get(path) ?? []);
             grouped.delete(path);
           }
         }
@@ -294,7 +299,7 @@ function ManagerHomeNotifications() {
         <ul className="max-h-[60vh] space-y-2 overflow-y-auto">
           {notices.map(({ href, messages }) => <li key={href}>
             <Link className="block rounded-md border p-3 hover:bg-muted" href={href + "?notification=1"} onNavigate={() => {
-              messages.forEach(message => message.close());
+              closeManagerNotifications(messages);
               setNotices(current => current.filter(item => item.href !== href));
               setOpen(false);
             }}>

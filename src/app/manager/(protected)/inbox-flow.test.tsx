@@ -86,3 +86,56 @@ it("does not close notifications when the read lookup fails", async () => {
     view.unmount();
   } finally { vi.unstubAllGlobals(); }
 });
+
+it("continues closing duplicate notifications after a selected close fails and retries on home return", async () => {
+  const readPath = "/manager/leave/a";
+  const make = (title: string, url: string) => ({ title, body: "내용", data: { url }, close: vi.fn() });
+  const stale = make("휴가 신청", "/manager/auth?next=" + encodeURIComponent(readPath));
+  const duplicate = make("중복 휴가", readPath);
+  const unrelated = make("다른 휴가", "/manager/leave/b");
+  const lateDuplicate = make("나중에 도착한 휴가", readPath);
+  let read = false;
+  const managerNotes = [stale, unrelated];
+  const worker = Object.assign(new EventTarget(), {
+    getRegistration: async (scope: string) => scope === "/manager/" ? {
+      scope: location.origin + scope, getNotifications: async () => managerNotes,
+    } : scope === "/" ? {
+      scope: location.origin + "/", getNotifications: async () => [duplicate],
+    } : undefined,
+  });
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { serviceWorker: worker }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/reads")
+    ? Response.json({ paths: read ? [readPath] : [] }) : Response.json({}, { status: 503 })));
+  try {
+    stale.close.mockImplementationOnce(() => { throw new Error("close failed"); });
+    const first = render(<ManagerPage />);
+    const list = within(await screen.findByRole("dialog"));
+    expect(list.getAllByRole("link")).toHaveLength(2);
+    const selected = list.getByRole("link", { name: /휴가 신청/ });
+    expect(selected).toHaveAttribute("href", readPath + "?notification=1");
+    fireEvent.click(selected);
+    expect(stale.close).toHaveBeenCalledTimes(1);
+    expect(duplicate.close).toHaveBeenCalledTimes(1);
+    expect(unrelated.close).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    first.unmount();
+
+    // The detail route has now persisted the read marker. Returning home
+    // retries any close the OS did not honor, even if it didn't throw.
+    read = true;
+    const second = render(<ManagerPage />);
+    const remaining = within(await screen.findByRole("dialog"));
+    expect(remaining.getAllByRole("link")).toHaveLength(1);
+    expect(remaining.getByRole("link", { name: /다른 휴가/ })).toBeInTheDocument();
+    expect(stale.close).toHaveBeenCalledTimes(2);
+    expect(unrelated.close).not.toHaveBeenCalled();
+
+    // A delayed duplicate push for the same read detail is also removed on
+    // the service worker's notification-received refresh.
+    managerNotes.push(lateDuplicate);
+    worker.dispatchEvent(new MessageEvent("message", { data: { type: "PUSH_NOTIFICATION_RECEIVED" } }));
+    await waitFor(() => expect(lateDuplicate.close).toHaveBeenCalledTimes(1));
+    expect(unrelated.close).not.toHaveBeenCalled();
+    second.unmount();
+  } finally { vi.unstubAllGlobals(); }
+});

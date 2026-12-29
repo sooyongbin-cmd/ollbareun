@@ -396,7 +396,7 @@ export default function GuardAttendancePage() {
 
       const selectedWorkDate = selectGuardWorkSchedule(activeGuard.scheduledAttendances ?? [])?.work_date
         ?? activeGuard.attendance?.work_date;
-      const result = await postJson<{ attendance: AttendanceRow }>(
+      const result = await postJson<{ attendance: AttendanceRow; inAppReviewEnabled?: boolean }>(
         action === "출근" ? "/api/attendance/clock-in" : "/api/attendance/clock-out",
         {
           employeeId: activeGuard.employee.id,
@@ -448,7 +448,7 @@ export default function GuardAttendancePage() {
         status: "success",
         error: "",
         timeLabel: action === "퇴근" ? formatKoreanHourMinute(result.attendance.work_outtime ?? Date.now()) : undefined,
-        reviewEligible: action === "출근" && result.attendance.intime_status === "2",
+        reviewEligible: action === "출근" && result.attendance.intime_status === "2" && result.inAppReviewEnabled === true,
       });
     } catch (attendanceError) {
       const detail = attendanceError instanceof Error ? attendanceError.message : action + " 처리에 실패했습니다.";

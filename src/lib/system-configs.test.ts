@@ -4,6 +4,7 @@ import {
   defaultKakaoOpenGraphMetadata,
   getKakaoOpenGraphMetadata,
   isSystemConfigEnabled,
+  isInAppReviewEnabled,
   updateSystemConfig,
 } from "./system-configs";
 
@@ -131,5 +132,32 @@ describe("isSystemConfigEnabled", () => {
 
     single.mockResolvedValue({ data: null, error: { message: "not found" } });
     await expect(isSystemConfigEnabled("system_log_002")).resolves.toBe(false);
+  });
+});
+
+describe("isInAppReviewEnabled", () => {
+  it.each(["Y", " y ", "N", "", "invalid"] )("reads the existing in-app review setting: %s", async (content) => {
+    const maybeSingle = vi.fn().mockResolvedValue({ data: { content }, error: null });
+    const eq = vi.fn(() => ({ maybeSingle }));
+    const select = vi.fn(() => ({ eq }));
+    const from = vi.fn(() => ({ select }));
+    vi.mocked(getSupabaseAdmin).mockReturnValue({ from } as never);
+    await expect(isInAppReviewEnabled()).resolves.toBe(content.trim().toUpperCase() === "Y");
+    expect(from).toHaveBeenCalledWith("system_configs");
+    expect(select).toHaveBeenCalledWith("content");
+    expect(eq).toHaveBeenCalledWith("description", "인앱리뷰팝업");
+  });
+
+  it.each([null, { message: "unavailable" }, { message: "multiple rows" }])("disables reviews when the setting cannot be uniquely read: %s", async (error) => {
+    const maybeSingle = vi.fn().mockResolvedValue({ data: null, error });
+    const eq = vi.fn(() => ({ maybeSingle }));
+    const select = vi.fn(() => ({ eq }));
+    vi.mocked(getSupabaseAdmin).mockReturnValue({ from: vi.fn(() => ({ select })) } as never);
+    await expect(isInAppReviewEnabled()).resolves.toBe(false);
+  });
+
+  it("disables reviews if the database client throws", async () => {
+    vi.mocked(getSupabaseAdmin).mockImplementationOnce(() => { throw new Error("unavailable"); });
+    await expect(isInAppReviewEnabled()).resolves.toBe(false);
   });
 });

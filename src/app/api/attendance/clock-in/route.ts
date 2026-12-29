@@ -1,4 +1,5 @@
 import { clockIn } from "@/lib/phase1-data";
+import { isInAppReviewEnabled } from "@/lib/system-configs";
 import { guardAuthErrorStatus, renewGuardAuthSessionAfterClockIn, requireGuardEmployee } from "@/lib/guard-auth-session";
 
 export async function POST(request: Request) {
@@ -16,8 +17,19 @@ export async function POST(request: Request) {
       console.warn("출근 처리 후 근무자 세션 유효기간 갱신에 실패했습니다.");
     }
 
+    // Read the current setting after a successful, on-time clock-in.
+    // Review is optional; even a failed settings lookup must not invalidate attendance.
+    let inAppReviewEnabled = false;
+    if (attendance.intime_status === "2") {
+      try {
+        inAppReviewEnabled = await isInAppReviewEnabled();
+      } catch {
+        // Fail closed without disrupting the recorded clock-in.
+      }
+    }
+
     return Response.json(
-      { attendance },
+      { attendance, inAppReviewEnabled },
       setCookie ? { headers: { "Set-Cookie": setCookie } } : undefined,
     );
   } catch (error) {

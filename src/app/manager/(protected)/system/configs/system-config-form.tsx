@@ -4,6 +4,7 @@ import type { DetailData } from "@/lib/detail-changes";
 import type { RegistrationFormProps } from "@/components/modals/registration-modal";
 
 import { Button } from "@/components/ui/button";
+import { isInAppReviewConfigDescription } from "@/lib/in-app-review-config";
 import { Textarea } from "@/components/ui/textarea";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -33,7 +34,8 @@ type SystemConfigFormProps = Omit<RegistrationFormProps, "onSaved"> & {
 export default function SystemConfigForm({ mode, initialConfig, modal = false, onClose, onSaved, onDeleted }: SystemConfigFormProps) {
   const router = useRouter();
   const systemCode = initialConfig?.system_code ?? "";
-  const isBooleanConfig = ["S000002", "special_001", "USE_QR_CODE"].includes(systemCode);
+  const isBooleanConfig = ["S000002", "special_001", "USE_QR_CODE"].includes(systemCode)
+    || (mode === "edit" && isInAppReviewConfigDescription(initialConfig?.description));
   const parentSystemCode = initialConfig?.parent_system_code ?? "";
   const [description, setDescription] = useState(initialConfig?.description ?? "");
   const [content, setContent] = useState(() =>

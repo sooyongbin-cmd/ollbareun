@@ -115,7 +115,40 @@ describe("guard attendance page", () => {
   it.each([
     {
       action: "clock-in" as const,
-      actionLabel: "출근",
+      actionLabel: "출근 (리뷰 Y)",
+      inAppReviewEnabled: true,
+      endpoint: "/api/attendance/clock-in",
+      attendance: {
+        id: "attendance-2",
+        intime_status: "2",
+        employee_id: "emp-1",
+        worksite_id: "site-1",
+        work_date: "2026-05-20",
+        work_intime: "2026-05-20T01:00:00Z",
+        work_outtime: null,
+      },
+      initialAttendance: null,
+    },
+    {
+      action: "clock-in" as const,
+      actionLabel: "출근 (리뷰 N)",
+      inAppReviewEnabled: false,
+      endpoint: "/api/attendance/clock-in",
+      attendance: {
+        id: "attendance-2",
+        intime_status: "2",
+        employee_id: "emp-1",
+        worksite_id: "site-1",
+        work_date: "2026-05-20",
+        work_intime: "2026-05-20T01:00:00Z",
+        work_outtime: null,
+      },
+      initialAttendance: null,
+    },
+    {
+      action: "clock-in" as const,
+      actionLabel: "출근 (설정 없음)",
+      inAppReviewEnabled: undefined,
       endpoint: "/api/attendance/clock-in",
       attendance: {
         id: "attendance-2",
@@ -131,6 +164,7 @@ describe("guard attendance page", () => {
     {
       action: "clock-in" as const,
       actionLabel: "지각 출근",
+      inAppReviewEnabled: true,
       endpoint: "/api/attendance/clock-in",
       attendance: {
         id: "attendance-2",
@@ -146,6 +180,7 @@ describe("guard attendance page", () => {
     {
       action: "clock-out" as const,
       actionLabel: "퇴근",
+      inAppReviewEnabled: true,
       endpoint: "/api/attendance/clock-out",
       attendance: {
         id: "attendance-1",
@@ -164,7 +199,7 @@ describe("guard attendance page", () => {
         work_outtime: null,
       },
     },
-  ])("returns to guard home after confirming successful $actionLabel", async ({ action, endpoint, attendance, initialAttendance }) => {
+  ])("returns to guard home after confirming successful $actionLabel", async ({ action, endpoint, attendance, initialAttendance, inAppReviewEnabled }) => {
     const user = userEvent.setup();
     const watchPosition = vi.fn((success: PositionCallback) => {
       success(inWorksitePosition);
@@ -178,7 +213,7 @@ describe("guard attendance page", () => {
         return Response.json({});
       }
 
-      return Response.json({ attendance });
+      return Response.json({ attendance, inAppReviewEnabled });
     });
     const storedSession = JSON.parse(window.localStorage.getItem(guardSessionStorageKey) ?? "{}");
     storedSession.attendance = initialAttendance;
@@ -202,7 +237,7 @@ describe("guard attendance page", () => {
     }
     expect(requestReview).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "확인" }));
-    if (action === "clock-in" && "intime_status" in attendance && attendance.intime_status === "2") {
+    if (action === "clock-in" && "intime_status" in attendance && attendance.intime_status === "2" && inAppReviewEnabled === true) {
       expect(requestReview).toHaveBeenCalledWith("출근", true);
     } else {
       expect(requestReview).not.toHaveBeenCalled();

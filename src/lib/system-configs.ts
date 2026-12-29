@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from "./supabase-admin";
 import { isManagerThemeSystemCode } from "./manager-theme";
+import { inAppReviewConfigDescription } from "./in-app-review-config";
 
 export type SystemConfigRow = {
   system_code: string;
@@ -94,6 +95,20 @@ export async function getSystemConfigContent(systemCodeInput: unknown) {
 export async function isSystemConfigEnabled(systemCodeInput: unknown) {
   try {
     return (await getSystemConfigContent(systemCodeInput)).trim().toUpperCase() === "Y";
+  } catch {
+    return false;
+  }
+}
+
+/** An absent, ambiguous or inaccessible configuration disables optional reviews. */
+export async function isInAppReviewEnabled(): Promise<boolean> {
+  try {
+    const { data, error } = await getSupabaseAdmin()
+      .from("system_configs")
+      .select("content")
+      .eq("description", inAppReviewConfigDescription)
+      .maybeSingle();
+    return !error && typeof data?.content === "string" && data.content.trim().toUpperCase() === "Y";
   } catch {
     return false;
   }

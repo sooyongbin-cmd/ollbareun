@@ -5,6 +5,7 @@ import {
 } from "@/lib/guard-auth-session";
 import { clockIn, type AttendanceRow } from "@/lib/phase1-data";
 import { POST } from "./route";
+import { isInAppReviewEnabled } from "@/lib/system-configs";
 
 vi.mock("@/lib/guard-auth-session", () => ({
   requireGuardEmployee: vi.fn(),
@@ -12,6 +13,7 @@ vi.mock("@/lib/guard-auth-session", () => ({
   guardAuthErrorStatus: (error: { status?: number }, fallback: number) => error?.status ?? fallback,
 }));
 vi.mock("@/lib/phase1-data", () => ({ clockIn: vi.fn() }));
+vi.mock("@/lib/system-configs", () => ({ isInAppReviewEnabled: vi.fn() }));
 
 const attendance: AttendanceRow = {
   id: "record-1",
@@ -42,6 +44,7 @@ describe("POST /api/attendance/clock-in session renewal", () => {
     vi.resetAllMocks();
     vi.mocked(requireGuardEmployee).mockResolvedValue({ id: "employee-1", name: "테스트", role: "경비원", is_retired: false });
     vi.mocked(clockIn).mockResolvedValue(attendance);
+    vi.mocked(isInAppReviewEnabled).mockResolvedValue(false);
     vi.mocked(renewGuardAuthSessionAfterClockIn).mockResolvedValue(setCookie);
   });
 
@@ -49,7 +52,7 @@ describe("POST /api/attendance/clock-in session renewal", () => {
     const req = request();
     const response = await POST(req);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ attendance });
+    expect(await response.json()).toEqual({ attendance, inAppReviewEnabled: false });
     expect(response.headers.get("set-cookie")).toBe(setCookie);
     expect(clockIn).toHaveBeenCalledWith(body);
     expect(renewGuardAuthSessionAfterClockIn).toHaveBeenCalledWith(req, "employee-1");
@@ -64,6 +67,7 @@ describe("POST /api/attendance/clock-in session renewal", () => {
     expect(response.status).toBe(400);
     expect(response.headers.get("set-cookie")).toBeNull();
     expect(renewGuardAuthSessionAfterClockIn).not.toHaveBeenCalled();
+    expect(isInAppReviewEnabled).not.toHaveBeenCalled();
   });
 
   it.each([401, 403])("does not write attendance or renew an invalid session: %d", async (status) => {
@@ -79,7 +83,7 @@ describe("POST /api/attendance/clock-in session renewal", () => {
     vi.mocked(renewGuardAuthSessionAfterClockIn).mockResolvedValue(null);
     const response = await POST(request());
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ attendance });
+    expect(await response.json()).toEqual({ attendance, inAppReviewEnabled: false });
     expect(response.headers.get("set-cookie")).toBeNull();
   });
 
@@ -89,12 +93,46 @@ describe("POST /api/attendance/clock-in session renewal", () => {
     try {
       const response = await POST(request());
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ attendance });
+      expect(await response.json()).toEqual({ attendance, inAppReviewEnabled: false });
       expect(response.headers.get("set-cookie")).toBeNull();
       expect(warn).toHaveBeenCalled();
       expect(clockIn).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe("POST /api/attendance/clock-in review configuration", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(requireGuardEmployee).mockResolvedValue({ id: "employee-1", name: "테스트", role: "경비원", is_retired: false });
+    vi.mocked(clockIn).mockResolvedValue(attendance);
+    vi.mocked(renewGuardAuthSessionAfterClockIn).mockResolvedValue(setCookie);
+  });
+
+  it.each([true, false])("returns the current review flag %s for an on-time clock-in", async (enabled) => {
+    vi.mocked(isInAppReviewEnabled).mockResolvedValue(enabled);
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ attendance, inAppReviewEnabled: enabled });
+    expect(isInAppReviewEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not enable review after a late clock-in", async () => {
+    vi.mocked(isInAppReviewEnabled).mockResolvedValue(true);
+    const late = { ...attendance, intime_status: "1" } as AttendanceRow;
+    vi.mocked(clockIn).mockResolvedValue(late);
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ attendance: late, inAppReviewEnabled: false });
+    expect(isInAppReviewEnabled).not.toHaveBeenCalled();
+  });
+
+  it("preserves a successful clock-in if the settings query throws", async () => {
+    vi.mocked(isInAppReviewEnabled).mockRejectedValue(new Error("unavailable"));
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ attendance, inAppReviewEnabled: false });
   });
 });

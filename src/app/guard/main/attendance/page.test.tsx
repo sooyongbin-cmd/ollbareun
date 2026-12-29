@@ -5,6 +5,8 @@ import { guardSessionStorageKey } from "../../guard-session-storage";
 import GuardAttendancePage from "./page";
 
 const push = vi.fn();
+const requestReview = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../../guard-native-review", () => ({ requestGuardReviewAfterClockIn: requestReview }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
@@ -52,6 +54,7 @@ const inWorksitePosition = {
 describe("guard attendance page", () => {
   beforeEach(() => {
     push.mockReset();
+    requestReview.mockClear();
     const now = new Date().toISOString();
     window.localStorage.setItem(
       guardSessionStorageKey,
@@ -116,6 +119,22 @@ describe("guard attendance page", () => {
       endpoint: "/api/attendance/clock-in",
       attendance: {
         id: "attendance-2",
+        intime_status: "2",
+        employee_id: "emp-1",
+        worksite_id: "site-1",
+        work_date: "2026-05-20",
+        work_intime: "2026-05-20T01:00:00Z",
+        work_outtime: null,
+      },
+      initialAttendance: null,
+    },
+    {
+      action: "clock-in" as const,
+      actionLabel: "지각 출근",
+      endpoint: "/api/attendance/clock-in",
+      attendance: {
+        id: "attendance-2",
+        intime_status: "1",
         employee_id: "emp-1",
         worksite_id: "site-1",
         work_date: "2026-05-20",
@@ -181,7 +200,13 @@ describe("guard attendance page", () => {
     } else {
       expect(await screen.findByText("오늘 근무는 18시00분까지 기록되었습니다 조심히 들어가세요")).toBeInTheDocument();
     }
+    expect(requestReview).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "확인" }));
+    if (action === "clock-in" && "intime_status" in attendance && attendance.intime_status === "2") {
+      expect(requestReview).toHaveBeenCalledWith("출근", true);
+    } else {
+      expect(requestReview).not.toHaveBeenCalled();
+    }
 
     await waitFor(() => {
       expect(push).toHaveBeenCalledWith("/guard/main");

@@ -10,6 +10,7 @@ import { getAttendanceStatus } from "../attendance-status";
 import { getGuardWorkAction, selectGuardWorkSchedule, type GuardWorkSchedule } from "@/lib/guard-work-schedule";
 import { subscribeToGuardSessionChange } from "../../guard-session-storage";
 import AttendanceMapSection from "./attendance-map-section";
+import { requestGuardReviewAfterClockIn } from "../../guard-native-review";
 import GuardLocationPermissionPrompt from "../guard-location-permission-prompt";
 import { locationPermissionGrantedEvent, queryGeolocationPermission } from "../location-permission";
 import { readStoredGuardSession as readGuardSessionFromStorage, writeStoredGuardSession as writeGuardSessionToStorage } from "../../guard-session-storage";
@@ -46,6 +47,7 @@ type AttendanceRow = {
   outtime: string | null;
   work_intime: string | null;
   work_outtime: string | null;
+  intime_status?: string | null;
 };
 
 type GuardSession = {
@@ -241,6 +243,7 @@ export default function GuardAttendancePage() {
     status: "early-confirm" | "processing" | "success" | "error";
     error: string;
     timeLabel?: string;
+    reviewEligible?: boolean;
   } | null>(null);
   const isProcessing = process?.status === "processing";
   const [error, setError] = useState("");
@@ -445,6 +448,7 @@ export default function GuardAttendancePage() {
         status: "success",
         error: "",
         timeLabel: action === "퇴근" ? formatKoreanHourMinute(result.attendance.work_outtime ?? Date.now()) : undefined,
+        reviewEligible: action === "출근" && result.attendance.intime_status === "2",
       });
     } catch (attendanceError) {
       const detail = attendanceError instanceof Error ? attendanceError.message : action + " 처리에 실패했습니다.";
@@ -488,7 +492,14 @@ export default function GuardAttendancePage() {
     const isCompleted = process.status === "success";
     setProcess(null);
     if (isCompleted) {
-      router.push("/guard/main");
+      // Keep the existing confirmation gesture for Chrome’s native Intent launch.
+      if (process.reviewEligible && requestGuardReviewAfterClockIn(process.action, isCompleted)) {
+        // Let the browser dispatch the native overlay before navigating home.
+        // The intent also has a home URL fallback when the Activity is unavailable.
+        window.setTimeout(() => router.push("/guard/main"), 500);
+      } else {
+        router.push("/guard/main");
+      }
     }
   }
 

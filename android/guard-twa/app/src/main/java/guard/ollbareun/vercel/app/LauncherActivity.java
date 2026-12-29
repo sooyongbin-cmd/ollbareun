@@ -49,6 +49,13 @@ public class LauncherActivity
 
 
 
+        String host = uri.getHost();
+        if ("https".equals(uri.getScheme()) && ("www.olbareum.com".equals(host)
+                || "olbareum.com".equals(host) || "ollbareun.vercel.app".equals(host)
+                || "guard.ollbareun.vercel.app".equals(host))
+                && uri.getQueryParameter("nativeReview") == null) {
+            return uri.buildUpon().appendQueryParameter("nativeReview", "1").build();
+        }
         return uri;
     }
 }

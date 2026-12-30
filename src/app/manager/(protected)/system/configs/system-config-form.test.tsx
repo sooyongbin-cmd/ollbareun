@@ -46,7 +46,7 @@ describe("system config form", () => {
   it.each(["Y", "N"])("shows the existing in-app review setting as a checkbox and saves the opposite value (%s)", async (content) => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<SystemConfigForm mode="edit" initialConfig={{ system_code: "test_review", parent_system_code: null, description: "인앱리뷰팝업", content }} />);
+    render(<SystemConfigForm mode="edit" initialConfig={{ system_code: "test_review", parent_system_code: null, description: "[시스템] 인앱리뷰팝업\nY/N", content }} />);
     const checkbox = screen.getByRole("checkbox", { name: "내용" });
     expect(checkbox).toHaveProperty("checked", content === "Y");
     expect(screen.queryByRole("textbox", { name: "내용" })).not.toBeInTheDocument();

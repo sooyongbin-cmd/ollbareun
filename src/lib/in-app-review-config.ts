@@ -1,6 +1,8 @@
-// Shared label for the existing system_configs row and its settings-detail form.
-export const inAppReviewConfigDescription = "인앱리뷰팝업";
+// Description of the existing settings row, confirmed from the administrator's screen.
+export const inAppReviewConfigDescription = "[시스템] 인앱리뷰팝업 Y/N";
+export const inAppReviewConfigSearchPattern = "%인앱리뷰팝업%";
 
 export function isInAppReviewConfigDescription(description: string | null | undefined): boolean {
-  return description === inAppReviewConfigDescription;
+  return typeof description === "string"
+    && description.trim().replace(/\s+/g, " ") === inAppReviewConfigDescription;
 }

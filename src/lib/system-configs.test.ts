@@ -136,23 +136,43 @@ describe("isSystemConfigEnabled", () => {
 });
 
 describe("isInAppReviewEnabled", () => {
-  it.each(["Y", " y ", "N", "", "invalid"] )("reads the existing in-app review setting: %s", async (content) => {
-    const maybeSingle = vi.fn().mockResolvedValue({ data: { content }, error: null });
-    const eq = vi.fn(() => ({ maybeSingle }));
-    const select = vi.fn(() => ({ eq }));
+  const description = "[시스템] 인앱리뷰팝업\nY/N";
+
+  function mockReviewRows(data: Array<{ description: string; content: string }> | null, error: { message: string } | null = null) {
+    const like = vi.fn().mockResolvedValue({ data, error });
+    const select = vi.fn(() => ({ like }));
     const from = vi.fn(() => ({ select }));
     vi.mocked(getSupabaseAdmin).mockReturnValue({ from } as never);
+    return { from, select, like };
+  }
+
+  it.each(["Y", " y ", "N", "", "invalid"])("reads the existing in-app review setting: %s", async (content) => {
+    const { from, select, like } = mockReviewRows([{ description, content }]);
     await expect(isInAppReviewEnabled()).resolves.toBe(content.trim().toUpperCase() === "Y");
     expect(from).toHaveBeenCalledWith("system_configs");
-    expect(select).toHaveBeenCalledWith("content");
-    expect(eq).toHaveBeenCalledWith("description", "인앱리뷰팝업");
+    expect(select).toHaveBeenCalledWith("description,content");
+    expect(like).toHaveBeenCalledWith("description", "%인앱리뷰팝업%");
   });
 
-  it.each([null, { message: "unavailable" }, { message: "multiple rows" }])("disables reviews when the setting cannot be uniquely read: %s", async (error) => {
-    const maybeSingle = vi.fn().mockResolvedValue({ data: null, error });
-    const eq = vi.fn(() => ({ maybeSingle }));
-    const select = vi.fn(() => ({ eq }));
-    vi.mocked(getSupabaseAdmin).mockReturnValue({ from: vi.fn(() => ({ select })) } as never);
+  it.each(["[시스템] 인앱리뷰팝업\r\nY/N", " [시스템] 인앱리뷰팝업  \n Y/N "])("recognizes line-ending and whitespace differences: %s", async (label) => {
+    mockReviewRows([{ description: label, content: "Y" }]);
+    await expect(isInAppReviewEnabled()).resolves.toBe(true);
+  });
+
+  it("does not enable reviews from other similarly named settings", async () => {
+    mockReviewRows([{ description: "인앱리뷰팝업 테스트", content: "Y" }]);
+    await expect(isInAppReviewEnabled()).resolves.toBe(false);
+  });
+
+  it("fails closed if multiple settings match the same description", async () => {
+    mockReviewRows([{ description, content: "Y" }, { description: description.replace("\n", " "), content: "Y" }]);
+    await expect(isInAppReviewEnabled()).resolves.toBe(false);
+  });
+
+  it("disables reviews when the setting is missing or the lookup fails", async () => {
+    mockReviewRows([]);
+    await expect(isInAppReviewEnabled()).resolves.toBe(false);
+    mockReviewRows(null, { message: "unavailable" });
     await expect(isInAppReviewEnabled()).resolves.toBe(false);
   });
 

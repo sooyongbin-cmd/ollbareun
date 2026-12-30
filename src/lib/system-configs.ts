@@ -1,6 +1,6 @@
 import { getSupabaseAdmin } from "./supabase-admin";
 import { isManagerThemeSystemCode } from "./manager-theme";
-import { inAppReviewConfigDescription } from "./in-app-review-config";
+import { inAppReviewConfigSearchPattern, isInAppReviewConfigDescription } from "./in-app-review-config";
 
 export type SystemConfigRow = {
   system_code: string;
@@ -105,10 +105,13 @@ export async function isInAppReviewEnabled(): Promise<boolean> {
   try {
     const { data, error } = await getSupabaseAdmin()
       .from("system_configs")
-      .select("content")
-      .eq("description", inAppReviewConfigDescription)
-      .maybeSingle();
-    return !error && typeof data?.content === "string" && data.content.trim().toUpperCase() === "Y";
+      .select("description,content")
+      .like("description", inAppReviewConfigSearchPattern);
+    if (error) return false;
+    const matches = ((data ?? []) as Pick<SystemConfigRow, "description" | "content">[])
+      .filter((config) => isInAppReviewConfigDescription(config.description));
+    return matches.length === 1 && typeof matches[0].content === "string"
+      && matches[0].content.trim().toUpperCase() === "Y";
   } catch {
     return false;
   }

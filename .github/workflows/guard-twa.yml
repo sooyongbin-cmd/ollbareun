@@ -1,15 +1,15 @@
-name: Guard TWA release bundle
+name: Guard TWA signed release bundle
 on:
   push:
     branches: ['release/guard-twa-1.3-review']
     paths:
-      - 'android/guard-twa/**'
-      - '.github/workflows/guard-twa.yml'
+      - 'android/guard-twa/signing-trigger.txt'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   bundle:
+    if: github.ref == 'refs/heads/release/guard-twa-1.3-review'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -29,10 +29,40 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - run: gradle -p android/guard-twa bundleRelease --no-daemon
-      - run: mv android/guard-twa/app/build/outputs/bundle/release/app-release.aab android/guard-twa/app/build/outputs/bundle/release/ollbareun-guard-1.3-unsigned.aab
+      - name: Sign and verify AAB with existing upload key
+        shell: bash
+        env:
+          TWA_KEYSTORE_BASE64: ${{ secrets.TWA_KEYSTORE_BASE64 }}
+          TWA_KEYSTORE_PASSWORD: ${{ secrets.TWA_KEYSTORE_PASSWORD }}
+          TWA_KEY_PASSWORD: ${{ secrets.TWA_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: '82:5A:76:8D:2C:46:70:E3:8C:93:3F:E4:AF:A9:5A:E3:C5:08:A2:1D:2D:E1:EB:55:E2:3A:F8:6D:55:55:89:C9'
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$TWA_KEYSTORE_BASE64" || -z "$TWA_KEYSTORE_PASSWORD" || -z "$TWA_KEY_PASSWORD" ]]; then
+            echo "::error::Required GitHub Actions signing secrets are not configured."
+            exit 1
+          fi
+          keydir="$(mktemp -d)"
+          trap 'rm -rf "$keydir"' EXIT
+          printf '%s' "$TWA_KEYSTORE_BASE64" | base64 --decode > "$keydir/upload-keystore.jks"
+          keytool -exportcert -rfc -alias upload -keystore "$keydir/upload-keystore.jks" -storepass:env TWA_KEYSTORE_PASSWORD > "$keydir/upload.pem"
+          actual="$(openssl x509 -in "$keydir/upload.pem" -noout -fingerprint -sha256 | cut -d= -f2)"
+          if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::Upload certificate does not match the existing upload certificate."
+            exit 1
+          fi
+          src="android/guard-twa/app/build/outputs/bundle/release/app-release.aab"
+          out="android/guard-twa/app/build/outputs/bundle/release/ollbareun-guard-1.3-signed.aab"
+          jarsigner -keystore "$keydir/upload-keystore.jks" -storepass:env TWA_KEYSTORE_PASSWORD -keypass:env TWA_KEY_PASSWORD -signedjar "$out" "$src" upload
+          LC_ALL=C jarsigner -verify "$out" | tee "$keydir/verify.txt"
+          grep -Fq "jar verified." "$keydir/verify.txt"
+          keytool -printcert -jarfile "$out" > "$keydir/signer.txt"
+          grep -Fq "$EXPECTED_CERT_SHA256" "$keydir/signer.txt"
+          echo "AAB signed and verified against expected upload certificate."
       - uses: actions/upload-artifact@v4
         with:
-          name: ollbareun-guard-1.3-unsigned
-          path: android/guard-twa/app/build/outputs/bundle/release/*.aab
+          name: ollbareun-guard-1.3-signed
+          path: android/guard-twa/app/build/outputs/bundle/release/ollbareun-guard-1.3-signed.aab
           if-no-files-found: error
           retention-days: 14

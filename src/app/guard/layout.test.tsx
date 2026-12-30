@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Metadata, ResolvingMetadata } from "next";
 import { getKakaoOpenGraphMetadata, isSystemConfigEnabled } from "@/lib/system-configs";
-import GuardLayout, { dynamic, generateMetadata } from "./layout";
+import GuardLayout, { dynamic, generateMetadata, viewport } from "./layout";
 import { guardFontZoomStorageKey, guardZoomStorageKey } from "./guard-zoom";
 
 vi.mock("@/lib/system-configs", () => ({
@@ -30,6 +30,10 @@ describe("guard layout zoom scope", () => {
       description: "설정한 카카오 설명",
     });
     vi.mocked(isSystemConfigEnabled).mockResolvedValue(false);
+  });
+
+  it("opts guard pages out of automatic darkening", () => {
+    expect(viewport.colorScheme).toBe("only light");
   });
 
   it("uses the configured Kakao title and description while preserving parent social metadata", async () => {

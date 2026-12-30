@@ -174,7 +174,14 @@ body:has(.guard-zoom-scope) :is([data-slot="dialog-content"], [data-slot="alert-
   width: calc(100% - var(--dialog-horizontal-gutter));
 }
 
+/* Keep guard pages and body-level dialogs in the original light palette,
+   even when the browser applies automatic darkening. */
+html:has(.guard-zoom-scope) {
+  color-scheme: only light;
+}
+
 .guard-zoom-scope {
+  color-scheme: only light;
   zoom: var(--guard-zoom-scale, 1);
 }
 

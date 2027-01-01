@@ -1,1 +1,1 @@
-Build and sign guard TWA 1.3 with the new Google Play upload certificate.
+Build and sign guard TWA 1.3 with minSdkVersion 24 using the existing Google Play upload certificate (2027-01-01).

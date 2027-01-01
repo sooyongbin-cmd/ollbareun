@@ -170,6 +170,28 @@ describe("guard safety education page", () => {
     );
   });
 
+  it("acknowledges iOS education alerts after the safety list loads", async () => {
+    const previous = Object.getOwnPropertyDescriptor(window, "Capacitor");
+    Object.defineProperty(window, "Capacitor", {
+      configurable: true,
+      value: { getPlatform: () => "ios", Plugins: { OlbareumWorker: {} } },
+    });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      render(<GuardSafetyEducationPage />);
+      await screen.findByRole("button", { name: `${fireTitle} (일일)` });
+      await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/guard/education/notifications/read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ employeeId: "employee-1" }),
+      }));
+    } finally {
+      visibility.mockRestore();
+      if (previous) Object.defineProperty(window, "Capacitor", previous);
+      else Reflect.deleteProperty(window, "Capacitor");
+    }
+  });
+
   it("shows safety education titles and their completion states", async () => {
     render(<GuardSafetyEducationPage />);
 

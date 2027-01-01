@@ -1,5 +1,6 @@
 "use client";
 
+import { getWorkerIOSPlugin } from "@/lib/worker-ios";
 import { useEducationRefresh } from "@/lib/use-education-refresh";
 import { notifyEducationChanged, educationTypeLabels, educationTypes, isEducationResourceForDate, type EducationType } from "@/lib/education-periods";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -290,6 +291,15 @@ function GuardSafetyEducationContent({ scope, employeeId, workDate, refreshVersi
           .map((completion) => completion.resource_id))];
         authBlocked.current = false;
         applySnapshot({ resources: nextResources, completedResourceIds: nextCompletedResourceIds });
+        // A successful visible iOS safety screen counts as checking the education
+        // notifications. This background request does not delay the list render.
+        if (getWorkerIOSPlugin() && document.visibilityState === "visible") {
+          void fetch("/api/guard/education/notifications/read", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ employeeId }),
+          }).catch(() => undefined);
+        }
         // If an administrator removed or changed a cached resource while the
         // dialog was open, do not keep showing its stale video.
         setSelectedResource((current) => {

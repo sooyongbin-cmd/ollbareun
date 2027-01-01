@@ -7,7 +7,7 @@ import { processDueEducationReminderJobs, sendEducationReminderNotifications, se
 
 vi.mock("./safety-education-attendance", () => ({ listDailyEducationAttendingEmployeeIds: vi.fn(), loadMonthlyEducationAttendance: vi.fn() }));
 
-vi.mock("./worker-apns", () => ({ sendWorkerEducationApns: vi.fn() }));
+vi.mock("./worker-apns", () => ({ sendWorkerEducationApns: vi.fn(), sendWorkerEducationBadge: vi.fn() }));
 
 vi.mock("web-push", () => ({
   default: {
@@ -37,13 +37,12 @@ describe("sendEducationReminderNotifications", () => {
   let endpoint: string;
   let activeJobChecks: boolean[];
   let jobUpdates: ReturnType<typeof vi.fn>;
-  let claim: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     vi.clearAllMocks();
     endpoint = "https://push.example.test/employee-1";
     activeJobChecks = [true, true];
     jobUpdates = vi.fn().mockReturnThis();
-    claim = vi.fn().mockResolvedValue({ data: [{ work_record_id: "shift-1", employee_id: "employee-1", work_date: workDate, due_at: `${workDate}T00:00:00Z`, attempts: 1 }], error: null });
+    const claimResult = { data: [{ work_record_id: "shift-1", employee_id: "employee-1", work_date: workDate, due_at: `${workDate}T00:00:00Z`, attempts: 1 }], error: null };
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = "public-key";
     process.env.VAPID_PRIVATE_KEY = "private-key";
 
@@ -109,7 +108,9 @@ describe("sendEducationReminderNotifications", () => {
       throw new Error(`Unexpected table ${table}`);
     });
 
-    vi.mocked(getSupabaseAdmin).mockReturnValue({ from, rpc: claim } as never);
+    vi.mocked(getSupabaseAdmin).mockReturnValue({ from, rpc: vi.fn((name: string) =>
+      name === "update_worker_education_badge" ? Promise.resolve({ data: 2, error: null }) : Promise.resolve(claimResult)
+    ) } as never);
     vi.mocked(webpush.sendNotification).mockResolvedValue({} as never);
   });
 
@@ -138,7 +139,7 @@ describe("sendEducationReminderNotifications", () => {
         title: "안전교육 이수 독려 알림",
         body: "홍길동 님 1건의 교육을 이수해주세요.",
         data: { url: "/guard/main/safety" },
-      }));
+      }), 2);
       expect(webpush.sendNotification).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();

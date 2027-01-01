@@ -1,4 +1,5 @@
-import { sendWorkerEducationApns } from "./worker-apns";
+import { randomUUID } from "node:crypto";
+import { sendCountedEducationApns } from "./worker-education-badges";
 import { readAllEducationRows } from "./education-completions";
 import { educationPeriodStart, isEducationResourceForDate, type EducationType } from "./education-periods";
 import { listDailyEducationAttendingEmployeeIds, loadMonthlyEducationAttendance } from "./safety-education-attendance";
@@ -153,6 +154,7 @@ async function sendReminderTargets(
   targets: { employeeId: string; employeeName: string; missingCount: number }[],
   yearMonth?: string,
 ): Promise<EducationReminderResult> {
+  const eventKey = `manual:${randomUUID()}`;
   const targetEmployeeIds = targets.map((target) => target.employeeId);
   let subscriptions: PushSubscriptionRow[] = [];
 
@@ -202,7 +204,7 @@ async function sendReminderTargets(
 
       for (const sub of employeeSubs) {
         try {
-          await sendEducationPush(sub, payload);
+          await sendEducationPush(supabase, sub, payload, eventKey);
           successCount++;
           employeeNotified = true;
         } catch (error) {
@@ -505,7 +507,7 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
         break;
       }
       try {
-        await sendEducationPush(subscription, payload);
+        await sendEducationPush(supabase, subscription, payload, `attendance:${job.work_record_id}:${job.due_at}`);
         result.successCount++;
         succeeded = true;
       } catch (pushError) {
@@ -554,11 +556,13 @@ export async function processDueEducationReminderJobs(): Promise<EducationRemind
 }
 
 function sendEducationPush(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
   subscription: PushSubscriptionRow,
   payload: { title: string; body: string; data: { url: string } },
+  eventKey: string,
 ) {
   if (subscription.endpoint.startsWith("apns:")) {
-    return sendWorkerEducationApns(subscription.endpoint, payload);
+    return sendCountedEducationApns(supabase, subscription.employee_id, subscription.endpoint, eventKey, payload);
   }
   configureWebPush();
   return webpush.sendNotification({
@@ -602,7 +606,7 @@ export async function processMonthEndEducationReminders() {
       const pushes = await Promise.allSettled(
         ((subscriptions ?? []) as PushSubscriptionRow[]).map(async (subscription) => {
           try {
-            await sendEducationPush(subscription, payload);
+            await sendEducationPush(supabase, { ...subscription, employee_id: job.employee_id }, payload, `month-end:${job.month_end}`);
           } catch (error) {
             const reason = getErrorReason(error);
             if (reason.includes("HTTP 410") || reason.includes("HTTP 404")) {

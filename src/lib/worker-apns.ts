@@ -44,7 +44,22 @@ function connection(host: string) {
   return session;
 }
 
-export async function sendWorkerEducationApns(endpoint: string, alert: { title: string; body: string }) {
+type ApnsPayload = { aps: { alert?: { title: string; body: string }; sound?: string; badge: number }; educationReminder?: true };
+
+export function workerEducationApnsPayload(alert: { title: string; body: string }, badge: number): ApnsPayload {
+  return { aps: { alert: { title: alert.title, body: alert.body }, sound: "default", badge }, educationReminder: true };
+}
+
+export function sendWorkerEducationApns(endpoint: string, alert: { title: string; body: string }, badge = 1) {
+  return sendWorkerApns(endpoint, workerEducationApnsPayload(alert, badge));
+}
+
+// A badge-only update does not create another education reminder or play a sound.
+export function sendWorkerEducationBadge(endpoint: string, badge: number) {
+  return sendWorkerApns(endpoint, { aps: { badge } }, true);
+}
+
+async function sendWorkerApns(endpoint: string, payload: ApnsPayload, badgeOnly = false) {
   const destination = endpointPattern.exec(endpoint);
   if (!destination) throw new Error("APNs 기기 토큰이 올바르지 않습니다.");
 
@@ -58,7 +73,7 @@ export async function sendWorkerEducationApns(endpoint: string, alert: { title: 
       authorization: `bearer ${bearer}`,
       "apns-topic": process.env.APNS_BUNDLE_ID || "com.olbareum.worker",
       "apns-push-type": "alert",
-      "apns-expiration": String(Math.floor(Date.now() / 1000) + 86400),
+      "apns-expiration": badgeOnly ? "0" : String(Math.floor(Date.now() / 1000) + 86400),
       "content-type": "application/json",
     });
     let status: number | undefined;
@@ -78,13 +93,6 @@ export async function sendWorkerEducationApns(endpoint: string, alert: { title: 
     });
     request.on("close", () => reject(new Error("APNs 연결이 종료되었습니다.")));
     request.setTimeout(8000, () => request.destroy(new Error("APNs 응답 시간이 초과되었습니다.")));
-    request.end(JSON.stringify({
-      aps: {
-        alert: { title: alert.title, body: alert.body },
-        sound: "default",
-        badge: 1,
-      },
-      educationReminder: true,
-    }));
+    request.end(JSON.stringify(payload));
   });
 }
